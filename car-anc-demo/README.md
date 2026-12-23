@@ -29,24 +29,18 @@ replacement for a car's factory ANC hardware.
 
 ## Building it
 
-The fastest path:
-1. In Android Studio: **File → New → New Project → Empty Views Activity**
-   (Kotlin, minSdk 26+). This gives you a working Gradle wrapper, launcher
-   icons, and a base `AndroidManifest.xml`/`build.gradle.kts` for free.
-2. Copy the files under `app/src/main/...` here over the generated ones at
-   the same relative paths (keep your project's own package name, or
-   rename it to `com.example.carnc` to match these files exactly).
-3. Merge the permissions/features from `AndroidManifest.xml` here into
-   yours, and the dependency lines from `app/build.gradle.kts` here into
-   yours.
-4. Build and run on a **physical** phone or tablet — the emulator has no
-   real microphone input by default, so you won't hear anything happening
-   there.
+1. In Android Studio: **File → Open**, and choose this `car-anc-demo`
+   folder (not the repository root).
+2. Let Gradle sync, and install Android SDK 35 if it offers to.
+3. Run on a **physical** phone or tablet — the emulator has no real
+   microphone input by default, so you won't hear anything happening there.
 
-I wrote and reviewed this code carefully but couldn't compile it myself —
-this environment has no Android SDK or network access. Android Studio will
-flag anything small (an import, an SDK version) immediately, and they
-should be quick fixes.
+Or from a terminal, with JDK 17+ and the Android SDK installed
+(`ANDROID_HOME` set): `./gradlew assembleDebug`. The APK is written to
+`app/build/outputs/apk/debug/`.
+
+The debug build has been checked to compile; it has not been tested on a
+device.
 
 ## Trying it out
 

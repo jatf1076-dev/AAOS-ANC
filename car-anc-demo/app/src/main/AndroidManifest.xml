@@ -3,7 +3,7 @@
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Only usable by a privileged/system-signed app on a real vehicle --
+    <!-- Only usable by a privileged/system-signed app on a real vehicle;
          see optional/CarApiRpmSource.kt and README.md. Harmless to declare
          even when it will never be granted. -->
     <uses-permission android:name="android.car.permission.CAR_ENGINE_DETAILED" />

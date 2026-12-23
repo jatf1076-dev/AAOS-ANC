@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A tone and its opposite-phase anti-noise. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M28,54 Q41,24 54,54 T80,54"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#FFFFFF" />
+    <path
+        android:pathData="M28,54 Q41,84 54,54 T80,54"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:strokeColor="#4FC3F7" />
+</vector>
