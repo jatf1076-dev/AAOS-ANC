@@ -11,6 +11,7 @@ import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.os.Process
+import android.util.Log
 import androidx.core.content.ContextCompat
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
@@ -33,7 +34,7 @@ class AncAudioEngine(
     private val engineCylinders: Int = 4,
     private val harmonics: Int = 3
 ) {
-    enum class State { STOPPED, CALIBRATING, RUNNING, CALIBRATION_FAILED, AUDIO_UNSTABLE }
+    enum class State { STOPPED, CALIBRATING, RUNNING, CALIBRATION_FAILED, AUDIO_UNSTABLE, AUDIO_UNAVAILABLE }
 
     @Volatile var state = State.STOPPED
         private set
@@ -56,7 +57,14 @@ class AncAudioEngine(
         rpmSource.start()
         audioThread = thread(name = "anc-audio") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            runLoop()
+            try {
+                runLoop()
+            } catch (e: RuntimeException) {
+                // For example, a car that doesn't let apps use its microphone.
+                Log.w("AncAudioEngine", "Could not open audio.", e)
+                state = State.AUDIO_UNAVAILABLE
+                running = false
+            }
         }
     }
 

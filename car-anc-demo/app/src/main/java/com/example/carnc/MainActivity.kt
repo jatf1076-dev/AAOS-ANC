@@ -93,6 +93,8 @@ class MainActivity : AppCompatActivity() {
                     AncAudioEngine.State.CALIBRATION_FAILED ->
                         getString(R.string.status_calibration_failed)
                     AncAudioEngine.State.AUDIO_UNSTABLE -> getString(R.string.status_audio_unstable)
+                    AncAudioEngine.State.AUDIO_UNAVAILABLE ->
+                        getString(R.string.status_audio_unavailable)
                 }
             }
         }

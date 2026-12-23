@@ -28,7 +28,7 @@ class CarApiRpmSource(
 
     val usingVehicle: Boolean get() = vehicleRpm != null
 
-    private val propertyCallback = object : CarPropertyManager.CarPropertyEventCallback {
+    private val propertyCallback by lazy { object : CarPropertyManager.CarPropertyEventCallback {
         @Suppress("DEPRECATION")
         override fun onChangeEvent(value: CarPropertyValue<*>) {
             vehicleRpm = if (value.status == CarPropertyValue.STATUS_AVAILABLE) {
@@ -42,7 +42,7 @@ class CarApiRpmSource(
             Log.w(TAG, "Car property error for propertyId=$propertyId, areaId=$areaId")
             vehicleRpm = null
         }
-    }
+    } }
 
     @Suppress("DEPRECATION") // The replacement calls don't exist on older vehicles.
     override fun start() {
@@ -64,6 +64,8 @@ class CarApiRpmSource(
             Log.i(TAG, "Not permitted to read engine RPM.", e)
         } catch (e: IllegalStateException) {
             Log.w(TAG, "Car service is not available.", e)
+        } catch (e: LinkageError) {
+            Log.w(TAG, "This system has no Car API.", e)
         }
     }
 

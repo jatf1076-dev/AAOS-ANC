@@ -22,8 +22,8 @@ android {
         // Android Automotive OS 10, the first with a synchronous Car.createCar().
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     signingConfigs {

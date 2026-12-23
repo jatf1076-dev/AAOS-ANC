@@ -12,7 +12,7 @@
         android:required="true" />
     <uses-feature
         android:name="android.hardware.microphone"
-        android:required="true" />
+        android:required="false" />
 
     <application
         android:allowBackup="false"
@@ -20,11 +20,12 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
 
-        <!-- Only exists on Android Automotive OS, so the app can't be
-             installed on phones or tablets. -->
+        <!-- Not required: cars can provide the Car API without listing it as
+             a shared library, and Google Play then calls them incompatible.
+             The automotive feature above already keeps phones out. -->
         <uses-library
             android:name="android.car"
-            android:required="true" />
+            android:required="false" />
 
         <activity
             android:name=".MainActivity"
