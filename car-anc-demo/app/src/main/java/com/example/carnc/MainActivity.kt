@@ -9,16 +9,19 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import com.example.carnc.anc.AncAudioEngine
+import com.example.carnc.anc.CarApiRpmSource
 import com.example.carnc.anc.SimulatedRpmSource
 import java.util.Timer
 import kotlin.concurrent.schedule
 
 class MainActivity : AppCompatActivity() {
 
-    private val rpmSource = SimulatedRpmSource(initialRpm = 800.0)
+    private val sliderRpm = SimulatedRpmSource(initialRpm = 800.0)
+    private lateinit var rpmSource: CarApiRpmSource
     private lateinit var engine: AncAudioEngine
     private lateinit var statusText: TextView
     private lateinit var rpmText: TextView
+    private lateinit var rpmSeekBar: SeekBar
     private var uiTimer: Timer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,20 +30,21 @@ class MainActivity : AppCompatActivity() {
 
         // engineCylinders defaults to 4; pass e.g. 8 to model a GM 6.2L V8
         // like the one in a Tahoe, Suburban, Yukon, or Escalade.
+        rpmSource = CarApiRpmSource(applicationContext, sliderRpm)
         engine = AncAudioEngine(applicationContext, rpmSource)
 
         statusText = findViewById(R.id.statusText)
         rpmText = findViewById(R.id.rpmText)
         val startButton = findViewById<Button>(R.id.startButton)
         val stopButton = findViewById<Button>(R.id.stopButton)
-        val rpmSeekBar = findViewById<SeekBar>(R.id.rpmSeekBar)
+        rpmSeekBar = findViewById(R.id.rpmSeekBar)
 
         rpmSeekBar.max = 6000
         rpmSeekBar.progress = 800
         rpmSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                rpmSource.setRpm(progress.toDouble())
-                rpmText.text = getString(R.string.rpm_label, progress)
+                sliderRpm.setRpm(progress.toDouble())
+                showRpm()
             }
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
@@ -80,6 +84,7 @@ class MainActivity : AppCompatActivity() {
         uiTimer?.schedule(0, 250) {
             runOnUiThread {
                 if (uiTimer == null) return@runOnUiThread
+                showRpm()
                 statusText.text = when (engine.state) {
                     AncAudioEngine.State.STOPPED -> getString(R.string.status_stopped)
                     AncAudioEngine.State.CALIBRATING -> getString(R.string.status_calibrating)
@@ -97,12 +102,24 @@ class MainActivity : AppCompatActivity() {
         uiTimer?.cancel()
         uiTimer = null
         engine.stop()
+        showRpm()
         statusText.text = getString(R.string.status_stopped)
     }
 
-    override fun onDestroy() {
-        stopEngine()
-        super.onDestroy()
+    private fun showRpm() {
+        val fromVehicle = rpmSource.usingVehicle
+        rpmSeekBar.isEnabled = !fromVehicle
+        rpmText.text = getString(
+            if (fromVehicle) R.string.rpm_label_vehicle else R.string.rpm_label,
+            rpmSource.currentRpm().toInt()
+        )
+    }
+
+    // The car covers this screen while driving, and Android silences the mic
+    // of a hidden app. Without the mic we'd be playing sound blind, so stop.
+    override fun onStop() {
+        if (uiTimer != null) stopEngine()
+        super.onStop()
     }
 
     companion object {

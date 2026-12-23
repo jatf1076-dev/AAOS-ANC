@@ -1,6 +1,7 @@
-# Car ANC Demo (Android / Android Automotive)
+# Car ANC Demo (Android Automotive OS)
 
-A working prototype of **active noise cancellation** for Android, built
+A prototype of **active noise cancellation** for Android Automotive OS (AAOS)
+10 and newer. It does not install on phones or tablets. It is built
 around the same core idea real automotive systems use for engine noise:
 lock onto the engine's rotation and cancel its dominant tone (and a few
 harmonics) with an adaptive filter, using one microphone near the listener.
@@ -17,10 +18,9 @@ replacement for a car's factory ANC hardware.
   RPM), and adapts two weights per order with the Filtered-x LMS (FxLMS)
   algorithm so that playing them back through the speaker cancels that tone
   at the error microphone.
-- **`EngineRpmSource`** — where RPM comes from. `SimulatedRpmSource` is
-  driven by the on-screen slider so you can try this on any phone, tablet,
-  or emulator. `optional/CarApiRpmSource.kt` reads real RPM from the
-  vehicle (see setup below) — read the permission note first, though.
+- **`EngineRpmSource`** — where RPM comes from. `CarApiRpmSource` reads it
+  from the vehicle when it is allowed to, and otherwise uses
+  `SimulatedRpmSource`, the on-screen slider. See the permission note below.
 - **`AncAudioEngine`** — the audio plumbing: opens the mic (`AudioRecord`)
   and speaker (`AudioTrack`) in Android's low-latency mode at the device's
   native sample rate, and feeds one sample at a time through the canceller.
@@ -32,8 +32,10 @@ replacement for a car's factory ANC hardware.
 1. In Android Studio: **File → Open**, and choose this `car-anc-demo`
    folder (not the repository root).
 2. Let Gradle sync, and install Android SDK 35 if it offers to.
-3. Run on a **physical** phone or tablet — the emulator has no real
-   microphone input by default, so you won't hear anything happening there.
+3. In **Device Manager**, create an **Automotive** virtual device and run
+   the app on it, or use AAOS hardware that you have developer access to.
+   To give the emulator a microphone, turn on host audio input under
+   **Extended controls → Microphone**.
 
 Or from a terminal, with JDK 17+ and the Android SDK installed
 (`ANDROID_HOME` set): `./gradlew assembleDebug`. The APK is written to
@@ -58,12 +60,14 @@ testDebugUnitTest`); it has not been tested on a real device yet.
 in `AncAudioEngine`'s constructor; pass 8 there to model a GM 6.2L V8 like
 the one in a Tahoe, Suburban, Yukon, or Escalade, or 6 for a V6.
 
-## Wiring up real vehicle RPM
+While the car is moving, AAOS covers apps like this one that aren't
+approved for use while driving. The app stops cancelling when that happens.
 
-`optional/CarApiRpmSource.kt` is real, working Android Automotive Car API
-code — kept out of the main build on purpose, because it needs a car-lib
-stub jar that isn't on Maven Central (see the comment at the top of that
-file for the steps). More importantly:
+## Real vehicle RPM
+
+`CarApiRpmSource` uses the car library that ships with the Android SDK, so
+there is nothing extra to install. Electric vehicles have no engine speed to
+report. On other vehicles:
 
 **`VehiclePropertyIds.ENGINE_RPM` requires the *signature* permission
 `android.car.permission.CAR_ENGINE_DETAILED`.** Android only grants

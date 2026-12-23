@@ -1,6 +1,7 @@
 package com.example.carnc.anc
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -74,6 +75,7 @@ class AncAudioEngine(
             ?.toIntOrNull() ?: 48_000
     }
 
+    @SuppressLint("MissingPermission") // start() returns early without it.
     private fun buildAudioRecord(sampleRate: Int): AudioRecord {
         val format = AudioFormat.Builder()
             .setSampleRate(sampleRate)

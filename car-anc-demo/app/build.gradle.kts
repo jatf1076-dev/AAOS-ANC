@@ -6,12 +6,13 @@ plugins {
 android {
     namespace = "com.example.carnc"
     compileSdk = 35
+    // The Car API ships with the Android SDK as an optional library.
+    useLibrary("android.car")
 
     defaultConfig {
         applicationId = "com.example.carnc"
-        // 26+ so AudioTrack.PERFORMANCE_MODE_LOW_LATENCY is available.
-        // Android Automotive OS itself only ships on API 28+ anyway.
-        minSdk = 26
+        // Android Automotive OS 10, the first with a synchronous Car.createCar().
+        minSdk = 29
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
@@ -38,11 +39,4 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     testImplementation("junit:junit:4.13.2")
-
-    // Only needed if you move optional/CarApiRpmSource.kt into the main
-    // source set -- it talks to the vehicle over android.car.*, which isn't
-    // on Maven Central. See README.md, "Wiring up real vehicle RPM", for
-    // where to get a car-lib stub jar. Leave this commented out (and
-    // CarApiRpmSource.kt where it is) if you just want SimulatedRpmSource.
-    // compileOnly(files("libs/android.car-stubs.jar"))
 }

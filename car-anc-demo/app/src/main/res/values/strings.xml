@@ -10,6 +10,7 @@
     <string name="status_mic_denied">Microphone permission is required</string>
     <string name="rpm_label_default">Simulated RPM: 800</string>
     <string name="rpm_label">Simulated RPM: %d</string>
+    <string name="rpm_label_vehicle">Vehicle RPM: %d</string>
     <string name="start">Start</string>
     <string name="stop">Stop</string>
 </resources>

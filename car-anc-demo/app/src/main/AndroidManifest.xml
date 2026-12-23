@@ -3,14 +3,13 @@
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Only usable by a privileged/system-signed app on a real vehicle;
-         see optional/CarApiRpmSource.kt and README.md. Harmless to declare
-         even when it will never be granted. -->
+    <!-- Only granted to platform-signed or privileged system apps. Without
+         it the app falls back to the RPM slider; see CarApiRpmSource. -->
     <uses-permission android:name="android.car.permission.CAR_ENGINE_DETAILED" />
 
     <uses-feature
         android:name="android.hardware.type.automotive"
-        android:required="false" />
+        android:required="true" />
     <uses-feature
         android:name="android.hardware.microphone"
         android:required="true" />
@@ -20,6 +19,12 @@
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+
+        <!-- Only exists on Android Automotive OS, so the app can't be
+             installed on phones or tablets. -->
+        <uses-library
+            android:name="android.car"
+            android:required="true" />
 
         <activity
             android:name=".MainActivity"
