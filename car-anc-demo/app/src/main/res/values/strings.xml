@@ -4,6 +4,9 @@
     <string name="app_subtitle">FxLMS engine-order cancellation demo</string>
     <string name="status_stopped">Stopped</string>
     <string name="status_running_level">Running — error mic level: %.4f</string>
+    <string name="status_calibrating">Calibrating — you will hear quiet noise, keep the room quiet</string>
+    <string name="status_calibration_failed">Calibration failed: the mic could not hear the speaker clearly. Not cancelling. Stop, reduce other noise or raise the volume slightly, then start again.</string>
+    <string name="status_audio_unstable">Audio kept dropping out on this device. Not cancelling.</string>
     <string name="status_mic_denied">Microphone permission is required</string>
     <string name="rpm_label_default">Simulated RPM: 800</string>
     <string name="rpm_label">Simulated RPM: %d</string>

@@ -44,12 +44,17 @@ device.
 
 ## Trying it out
 
-Play a steady tone or hum near the microphone (a tone-generator app, or an
-idling engine if you're testing in a vehicle), set the RPM slider to
-roughly match the tone's pitch if you can, hit **Start**, and grant the
-microphone permission. You should hear the tone visibly duck as the
-weights adapt over a second or so. It works best on one steady tone —
-that's exactly the case it's designed for. `engineCylinders` defaults to 4
+Start with the volume low. With the room quiet, press **Start**, grant the
+microphone permission, and wait for calibration to finish. Then play a
+steady tone from a *different* device and set the RPM slider to match: with
+the default 4 cylinders, frequency in Hz is RPM / 30, so 6000 RPM is
+200 Hz. The match has to be within a few RPM. Small speakers can't reproduce very
+low tones, so 200 Hz is a better first test than an 800 RPM idle (27 Hz).
+
+The algorithm is covered by simulation tests (`./gradlew
+testDebugUnitTest`); it has not been tested on a real device yet.
+
+`engineCylinders` defaults to 4
 in `AncAudioEngine`'s constructor; pass 8 there to model a GM 6.2L V8 like
 the one in a Tahoe, Suburban, Yukon, or Escalade, or 6 for a V6.
 
@@ -86,21 +91,19 @@ Being upfront about this matters more than the code does:
   tone (why this demo targets exactly that), but generally isn't fast
   enough for broadband road and wind noise — which is why there's no
   wideband/road-noise mode here.
-- **The secondary path is faked.** `secondaryPathEstimate` in
-  `AncAudioEngine` is a stand-in so the demo runs immediately. A real
-  installation identifies this by playing a known test signal (white noise
-  or a swept sine) through the actual canceling speaker and recording it
-  with the actual error mic, then computing the filter that matches. It's
-  specific to that exact speaker/microphone placement and won't transfer
-  to a different phone, speaker, or car.
+- **The secondary path is measured once, at Start.** The app plays about
+  three seconds of quiet noise and works out the delay and response from
+  speaker to mic, then keeps the same audio streams open. Moving the device
+  or changing the audio route afterwards makes that measurement wrong, so
+  stop and start again. If calibration fails, or audio keeps dropping out,
+  the app stays silent. Output is capped at 30% of full scale.
 - **This is why real vehicles use dedicated DSP hardware, not an app** —
   wired directly to the mics and amplifier with guaranteed, consistent,
   sub-millisecond timing, which no general-purpose OS (Android included)
   guarantees for a downloadable application.
 
-None of that makes this pointless — it's a genuine, correct implementation
-of the algorithm that will visibly reduce a steady tone under the right
-conditions, and a solid base if you're experimenting with your own
+None of that makes this pointless — it's an implementation of the
+algorithm that cancels a steady tone in simulation, and a solid base if you're experimenting with your own
 speaker/mic hardware (e.g. a USB audio interface with a real reference and
 error mic) rather than a phone's single built-in mic.
 

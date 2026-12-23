@@ -75,10 +75,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun startEngine() {
         engine.start()
+        uiTimer?.cancel()
         uiTimer = Timer()
         uiTimer?.schedule(0, 250) {
             runOnUiThread {
-                statusText.text = getString(R.string.status_running_level, engine.lastErrorRms)
+                if (uiTimer == null) return@runOnUiThread
+                statusText.text = when (engine.state) {
+                    AncAudioEngine.State.STOPPED -> getString(R.string.status_stopped)
+                    AncAudioEngine.State.CALIBRATING -> getString(R.string.status_calibrating)
+                    AncAudioEngine.State.RUNNING ->
+                        getString(R.string.status_running_level, engine.lastErrorRms)
+                    AncAudioEngine.State.CALIBRATION_FAILED ->
+                        getString(R.string.status_calibration_failed)
+                    AncAudioEngine.State.AUDIO_UNSTABLE -> getString(R.string.status_audio_unstable)
+                }
             }
         }
     }

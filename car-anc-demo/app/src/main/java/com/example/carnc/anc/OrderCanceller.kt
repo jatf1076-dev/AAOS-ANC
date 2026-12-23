@@ -2,6 +2,7 @@ package com.example.carnc.anc
 
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 
 /**
@@ -24,72 +25,77 @@ import kotlin.math.sin
  */
 class OrderCanceller(
     private val order: Double,
-    secondaryPathEstimate: FloatArray,
-    private val stepSize: Float
+    private val path: SecondaryPath,
+    private val maxAmplitude: Float
 ) {
-    private var weightCos = 0f
-    private var weightSin = 0f
+    private var weightCos = 0.0
+    private var weightSin = 0.0
 
-    // Estimate of the "secondary path": the acoustic path from the
-    // canceling speaker, through cabin air, to the error microphone. The
-    // LMS update needs the reference filtered through this estimate, or the
-    // adaptation points in the wrong direction. See AncAudioEngine for how
-    // this demo's placeholder estimate is built, and the README for how a
-    // real installation measures it.
-    private val secondaryPath = secondaryPathEstimate.copyOf()
-    private val cosHistory = FloatArray(secondaryPath.size)
-    private val sinHistory = FloatArray(secondaryPath.size)
-    private var historyIndex = 0
+    // The secondary path's response at this order's current frequency. For a
+    // steady tone, filtering the reference through the path is just a gain
+    // and a phase shift, so there is no need to run a long filter.
+    private val response = DoubleArray(2)
+    private var responseHz = -1.0
+    private var active = false
+
+    // A correction isn't heard until the path's delay has passed. Adapting
+    // faster than that overshoots and turns into a runaway, so the step size
+    // shrinks as the delay grows.
+    private val stepSize = 0.2 / (path.delaySamples + 1000)
+
+    /** Call when RPM may have changed; cheap if it hasn't. */
+    fun setRpm(rpm: Double) {
+        val hz = order * rpm / 60.0
+        if (hz == responseHz) return
+        responseHz = hz
+        active = hz >= MIN_FREQUENCY_HZ && hz <= SecondaryPath.MAX_FREQUENCY_HZ
+        if (active) path.responseAt(hz, response) else reset()
+    }
 
     /**
      * Advances this order's canceller by one audio sample.
      *
-     * @param crankPhaseRadians a running phase accumulator for one full
-     *   crank revolution, shared across every order/harmonic so they all
-     *   stay phase-locked (see [EngineOrderCanceller]).
-     * @param errorSample e(n): the latest sample from the error microphone
-     *   -- what's left over after the *previous* anti-noise sample combined
-     *   acoustically with the real noise.
-     * @return this order's contribution to the anti-noise sample y(n) to
-     *   send to the canceling speaker.
+     * @param crankPhaseRadians running crank phase, shared across every
+     *   order so they stay phase-locked (see [EngineOrderCanceller]).
+     * @param errorSample the latest error-mic sample: the real noise plus
+     *   whatever anti-noise has reached the mic so far.
+     * @return this order's contribution to the anti-noise sample.
      */
     fun process(crankPhaseRadians: Double, errorSample: Float): Float {
+        if (!active) return 0f
         val theta = order * crankPhaseRadians
-        val referenceCos = cos(theta).toFloat()
-        val referenceSin = sin(theta).toFloat()
+        val c = cos(theta)
+        val s = sin(theta)
+        val antiNoise = weightCos * c + weightSin * s
 
-        val antiNoise = weightCos * referenceCos + weightSin * referenceSin
+        // The references as the mic would hear them (the "filtered-x" part).
+        val filteredCos = response[0] * c - response[1] * s
+        val filteredSin = response[0] * s + response[1] * c
 
-        // Filter both quadrature references through the secondary-path
-        // estimate so the weight update below points the right way
-        // (this is the "filtered-x" part of FxLMS).
-        cosHistory[historyIndex] = referenceCos
-        sinHistory[historyIndex] = referenceSin
-        var filteredCos = 0f
-        var filteredSin = 0f
-        for (tap in secondaryPath.indices) {
-            val idx = (historyIndex - tap + cosHistory.size) % cosHistory.size
-            filteredCos += secondaryPath[tap] * cosHistory[idx]
-            filteredSin += secondaryPath[tap] * sinHistory[idx]
+        // The mic hears noise PLUS anti-noise, so reducing the error means
+        // stepping against the gradient: subtract, never add.
+        val power = response[0] * response[0] + response[1] * response[1]
+        val floor = 0.01 * path.peakGain * path.peakGain + 1e-12
+        val mu = 2.0 * stepSize / (power + floor)
+        weightCos -= mu * errorSample * filteredCos
+        weightSin -= mu * errorSample * filteredSin
+
+        // Hard limit on how loud this order can ever get.
+        val amplitude = hypot(weightCos, weightSin)
+        if (amplitude > maxAmplitude) {
+            weightCos *= maxAmplitude / amplitude
+            weightSin *= maxAmplitude / amplitude
         }
-        historyIndex = (historyIndex + 1) % cosHistory.size
-
-        // Normalized step size (this makes it FxNLMS) so a loud moment
-        // doesn't blow the adaptation up and a quiet moment doesn't stall
-        // it.
-        val power = filteredCos * filteredCos + filteredSin * filteredSin + 1e-6f
-        val mu = stepSize / power
-        weightCos += mu * errorSample * filteredCos
-        weightSin += mu * errorSample * filteredSin
-
-        return antiNoise
+        return antiNoise.toFloat()
     }
 
     fun reset() {
-        weightCos = 0f
-        weightSin = 0f
-        cosHistory.fill(0f)
-        sinHistory.fill(0f)
+        weightCos = 0.0
+        weightSin = 0.0
+    }
+
+    private companion object {
+        const val MIN_FREQUENCY_HZ = 20.0
     }
 }
 
@@ -104,9 +110,9 @@ class OrderCanceller(
 class EngineOrderCanceller(
     cylinders: Int,
     harmonics: Int,
-    secondaryPathEstimate: FloatArray,
-    stepSize: Float,
-    private val sampleRateHz: Int
+    path: SecondaryPath,
+    private val sampleRateHz: Int,
+    maxOutput: Float = 0.3f
 ) {
     // A 4-stroke engine fires each cylinder once every 2 revolutions, so the
     // dominant "engine order" is cylinders / 2 -- order 2 for an inline-4,
@@ -115,7 +121,7 @@ class EngineOrderCanceller(
     private val baseOrder = cylinders / 2.0
 
     private val cancellers = (1..harmonics).map { harmonicIndex ->
-        OrderCanceller(baseOrder * harmonicIndex, secondaryPathEstimate, stepSize)
+        OrderCanceller(baseOrder * harmonicIndex, path, maxOutput / harmonics)
     }
 
     private var crankPhase = 0.0
@@ -123,7 +129,8 @@ class EngineOrderCanceller(
     private fun advancePhase(rpm: Double) {
         val revsPerSecond = rpm / 60.0
         crankPhase += 2.0 * PI * revsPerSecond / sampleRateHz
-        if (crankPhase > 2.0 * PI) crankPhase -= 2.0 * PI
+        // Two revolutions, so half orders (odd cylinder counts) wrap cleanly too.
+        if (crankPhase > 4.0 * PI) crankPhase -= 4.0 * PI
     }
 
     /**
@@ -135,6 +142,7 @@ class EngineOrderCanceller(
         advancePhase(rpm)
         var antiNoise = 0f
         for (canceller in cancellers) {
+            canceller.setRpm(rpm)
             antiNoise += canceller.process(crankPhase, errorSample)
         }
         return antiNoise

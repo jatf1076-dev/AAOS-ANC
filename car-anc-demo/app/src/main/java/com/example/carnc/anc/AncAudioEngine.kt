@@ -30,21 +30,15 @@ class AncAudioEngine(
     private val context: Context,
     private val rpmSource: EngineRpmSource,
     private val engineCylinders: Int = 4,
-    private val harmonics: Int = 3,
-    private val stepSize: Float = 0.05f
+    private val harmonics: Int = 3
 ) {
-    // A stand-in for the "secondary path" -- the acoustic path from the
-    // canceling speaker, through cabin air, to the error microphone. A real
-    // installation MUST measure this for its actual speaker/mic placement
-    // (see README.md, "What this can and can't do"); this fixed short
-    // low-pass filter only exists so the demo runs out of the box.
-    private val secondaryPathEstimate = floatArrayOf(
-        0.05f, 0.15f, 0.25f, 0.25f, 0.15f, 0.10f, 0.05f
-    )
+    enum class State { STOPPED, CALIBRATING, RUNNING, CALIBRATION_FAILED, AUDIO_UNSTABLE }
+
+    @Volatile var state = State.STOPPED
+        private set
 
     @Volatile private var running = false
     private var audioThread: Thread? = null
-    private var canceller: EngineOrderCanceller? = null
 
     /** RMS level of the error-mic signal over the most recently processed buffer. */
     @Volatile var lastErrorRms: Float = 0f
@@ -57,6 +51,7 @@ class AncAudioEngine(
     fun start() {
         if (running || !hasMicPermission()) return
         running = true
+        state = State.CALIBRATING
         rpmSource.start()
         audioThread = thread(name = "anc-audio") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
@@ -69,7 +64,7 @@ class AncAudioEngine(
         audioThread?.join(500)
         audioThread = null
         rpmSource.stop()
-        canceller?.reset()
+        state = State.STOPPED
     }
 
     /** The device's native output rate avoids an extra resampling stage on the low-latency path. */
@@ -141,20 +136,20 @@ class AncAudioEngine(
 
     private fun runLoop() {
         val sampleRate = nativeSampleRate()
-        canceller = EngineOrderCanceller(
-            cylinders = engineCylinders,
-            harmonics = harmonics,
-            secondaryPathEstimate = secondaryPathEstimate,
-            stepSize = stepSize,
-            sampleRateHz = sampleRate
-        )
-
         val record = buildAudioRecord(sampleRate)
         val track = buildAudioTrack(sampleRate)
 
         val frameCount = 256
         val inputBuffer = FloatArray(frameCount)
         val outputBuffer = FloatArray(frameCount)
+
+        // Measure and cancel over the same open streams: the delay between
+        // them is only known, and only stays put, while they keep running.
+        var calibrator: PathCalibrator? = PathCalibrator(sampleRate)
+        var solver: PathSolver? = null
+        var canceller: EngineOrderCanceller? = null
+        var underruns = 0
+        var calibrations = 1
 
         record.startRecording()
         track.play()
@@ -168,11 +163,49 @@ class AncAudioEngine(
                 for (i in 0 until read) {
                     val errorSample = inputBuffer[i]
                     sumSquares += errorSample * errorSample
-                    outputBuffer[i] = canceller?.process(rpm, errorSample) ?: 0f
+                    outputBuffer[i] = calibrator?.process(errorSample)
+                        ?: canceller?.process(rpm, errorSample)
+                        ?: 0f
                 }
                 lastErrorRms = sqrt(sumSquares / read)
-
                 track.write(outputBuffer, 0, read, AudioTrack.WRITE_BLOCKING)
+
+                // Solving takes too long for this thread; stay silent meanwhile.
+                calibrator?.let {
+                    if (it.done) {
+                        solver = PathSolver(it).also { s -> s.start() }
+                        calibrator = null
+                    }
+                }
+                solver?.let {
+                    if (it.finished) {
+                        solver = null
+                        val path = it.path
+                        if (path == null) {
+                            state = State.CALIBRATION_FAILED
+                        } else {
+                            canceller = EngineOrderCanceller(engineCylinders, harmonics, path, sampleRate)
+                            state = State.RUNNING
+                        }
+                    }
+                }
+
+                // A dropout shifts the delay, so the measurement is now wrong.
+                // Go quiet and measure again rather than risk adding noise.
+                val now = track.underrunCount
+                if (now != underruns) {
+                    underruns = now
+                    if (canceller != null || solver != null) {
+                        canceller = null
+                        solver = null
+                        if (calibrations++ < MAX_CALIBRATIONS) {
+                            calibrator = PathCalibrator(sampleRate)
+                            state = State.CALIBRATING
+                        } else {
+                            state = State.AUDIO_UNSTABLE
+                        }
+                    }
+                }
             }
         } finally {
             record.stop()
@@ -180,5 +213,23 @@ class AncAudioEngine(
             track.stop()
             track.release()
         }
+    }
+
+    private class PathSolver(private val calibrator: PathCalibrator) {
+        var path: SecondaryPath? = null
+            private set
+        @Volatile var finished = false
+            private set
+
+        fun start() {
+            thread(name = "anc-calibration") {
+                path = calibrator.solve()
+                finished = true
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_CALIBRATIONS = 3
     }
 }
