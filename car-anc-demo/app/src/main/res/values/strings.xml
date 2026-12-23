@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Car ANC Demo</string>
+    <string name="app_title">Engine Noise Canceller</string>
+    <string name="app_subtitle">FxLMS engine-order cancellation demo</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_running_level">Running — error mic level: %.4f</string>
+    <string name="status_mic_denied">Microphone permission is required</string>
+    <string name="rpm_label_default">Simulated RPM: 800</string>
+    <string name="rpm_label">Simulated RPM: %d</string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+</resources>

@@ -18,7 +18,8 @@ import kotlin.math.sqrt
  * Owns the microphone-in / speaker-out loop: reads one sample from the
  * error microphone, hands it to an [EngineOrderCanceller] along with the
  * current engine RPM, and plays the resulting anti-noise sample back out.
- * * This is built on the plain Java AudioRecord/AudioTrack APIs in their
+ *
+ * This is built on the plain Java AudioRecord/AudioTrack APIs in their
  * low-latency modes, which is enough to demonstrate real cancellation of a
  * steady tone. It is NOT what a production vehicle uses -- see README.md,
  * "What this can and can't do", for why. Treat this as a working prototype
@@ -39,7 +40,7 @@ class AncAudioEngine(
     // low-pass filter only exists so the demo runs out of the box.
     private val secondaryPathEstimate = floatArrayOf(
         0.05f, 0.15f, 0.25f, 0.25f, 0.15f, 0.10f, 0.05f
-      )
+    )
 
     @Volatile private var running = false
     private var audioThread: Thread? = null
@@ -81,7 +82,7 @@ class AncAudioEngine(
     private fun buildAudioRecord(sampleRate: Int): AudioRecord {
         val format = AudioFormat.Builder()
             .setSampleRate(sampleRate)
-.setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
             .build()
         val minBufferBytes = AudioRecord.getMinBufferSize(
@@ -102,7 +103,7 @@ class AncAudioEngine(
                 val candidate = AudioRecord.Builder()
                     .setAudioSource(source)
                     .setAudioFormat(format)
-.setBufferSizeInBytes(minBufferBytes * 2)
+                    .setBufferSizeInBytes(minBufferBytes * 2)
                     .build()
                 if (candidate.state == AudioRecord.STATE_INITIALIZED) return candidate
                 candidate.release()
@@ -123,3 +124,61 @@ class AncAudioEngine(
             .build()
         val minBufferBytes = AudioTrack.getMinBufferSize(
             sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT
+        )
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAudioFormat(format)
+            .setBufferSizeInBytes(minBufferBytes * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            .build()
+    }
+
+    private fun runLoop() {
+        val sampleRate = nativeSampleRate()
+        canceller = EngineOrderCanceller(
+            cylinders = engineCylinders,
+            harmonics = harmonics,
+            secondaryPathEstimate = secondaryPathEstimate,
+            stepSize = stepSize,
+            sampleRateHz = sampleRate
+        )
+
+        val record = buildAudioRecord(sampleRate)
+        val track = buildAudioTrack(sampleRate)
+
+        val frameCount = 256
+        val inputBuffer = FloatArray(frameCount)
+        val outputBuffer = FloatArray(frameCount)
+
+        record.startRecording()
+        track.play()
+        try {
+            while (running) {
+                val read = record.read(inputBuffer, 0, frameCount, AudioRecord.READ_BLOCKING)
+                if (read <= 0) continue
+
+                val rpm = rpmSource.currentRpm()
+                var sumSquares = 0f
+                for (i in 0 until read) {
+                    val errorSample = inputBuffer[i]
+                    sumSquares += errorSample * errorSample
+                    outputBuffer[i] = canceller?.process(rpm, errorSample) ?: 0f
+                }
+                lastErrorRms = sqrt(sumSquares / read)
+
+                track.write(outputBuffer, 0, read, AudioTrack.WRITE_BLOCKING)
+            }
+        } finally {
+            record.stop()
+            record.release()
+            track.stop()
+            track.release()
+        }
+    }
+}
