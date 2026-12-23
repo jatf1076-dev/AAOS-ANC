@@ -44,6 +44,13 @@ Or from a terminal, with JDK 17+ and the Android SDK installed
 The debug build has been checked to compile; it has not been tested on a
 device.
 
+### Release bundle for Google Play
+
+Put `upload-keystore.jks` and `keystore.properties` in this folder (both are
+ignored by Git), then run `./gradlew bundleRelease`. The bundle is written to
+`app/build/outputs/bundle/release/`. Raise `versionCode` in
+`app/build.gradle.kts` before each new upload.
+
 ## Trying it out
 
 Start with the volume low. With the room quiet, press **Start**, grant the

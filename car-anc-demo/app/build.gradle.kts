@@ -1,6 +1,14 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// Upload key for Google Play. Never commit these; see README.md.
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -10,7 +18,7 @@ android {
     useLibrary("android.car")
 
     defaultConfig {
-        applicationId = "com.example.carnc"
+        applicationId = "io.github.jatf1076dev.aaosanc"
         // Android Automotive OS 10, the first with a synchronous Car.createCar().
         minSdk = 29
         targetSdk = 35
@@ -18,8 +26,20 @@ android {
         versionName = "1.0"
     }
 
+    signingConfigs {
+        if (!keystoreProperties.isEmpty) {
+            create("release") {
+                storeFile = rootProject.file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
         }
     }
