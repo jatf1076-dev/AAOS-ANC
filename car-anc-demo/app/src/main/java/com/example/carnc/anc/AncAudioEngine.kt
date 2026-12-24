@@ -13,13 +13,15 @@ import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.carnc.hum.HumCanceller
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 
 /**
  * Owns the microphone-in / speaker-out loop: reads one sample from the
- * error microphone, hands it to an [EngineOrderCanceller] along with the
- * current engine RPM, and plays the resulting anti-noise sample back out.
+ * error microphone, hands it to a [HumCanceller], or to an
+ * [EngineOrderCanceller] along with the current engine RPM, and plays the
+ * resulting anti-noise sample back out.
  *
  * This is built on the plain Java AudioRecord/AudioTrack APIs in their
  * low-latency modes, which is enough to demonstrate real cancellation of a
@@ -39,6 +41,17 @@ class AncAudioEngine(
     @Volatile var state = State.STOPPED
         private set
 
+    /** Find a hum by listening instead of using the RPM. Takes effect on [start]. */
+    var followHum = true
+
+    /** Keeps measuring but plays nothing, to compare with and without. */
+    @Volatile var paused = false
+
+    @Volatile private var hum: HumCanceller? = null
+
+    /** What the hum canceller is doing, or null when it isn't in use. */
+    val humStatus: HumCanceller.Status? get() = hum?.status
+
     @Volatile private var running = false
     private var audioThread: Thread? = null
 
@@ -53,6 +66,8 @@ class AncAudioEngine(
     fun start() {
         if (running || !hasMicPermission()) return
         running = true
+        paused = false
+        hum = null
         state = State.CALIBRATING
         rpmSource.start()
         audioThread = thread(name = "anc-audio") {
@@ -73,6 +88,7 @@ class AncAudioEngine(
         audioThread?.join(500)
         audioThread = null
         rpmSource.stop()
+        hum = null
         state = State.STOPPED
     }
 
@@ -146,6 +162,7 @@ class AncAudioEngine(
 
     private fun runLoop() {
         val sampleRate = nativeSampleRate()
+        val followHum = followHum
         val record = buildAudioRecord(sampleRate)
         val track = buildAudioTrack(sampleRate)
 
@@ -169,11 +186,13 @@ class AncAudioEngine(
                 if (read <= 0) continue
 
                 val rpm = rpmSource.currentRpm()
+                val hum = hum?.also { it.muted = paused }
                 var sumSquares = 0f
                 for (i in 0 until read) {
                     val errorSample = inputBuffer[i]
                     sumSquares += errorSample * errorSample
                     outputBuffer[i] = calibrator?.process(errorSample)
+                        ?: hum?.process(errorSample)
                         ?: canceller?.process(rpm, errorSample)
                         ?: 0f
                 }
@@ -194,7 +213,11 @@ class AncAudioEngine(
                         if (path == null) {
                             state = State.CALIBRATION_FAILED
                         } else {
-                            canceller = EngineOrderCanceller(engineCylinders, harmonics, path, sampleRate)
+                            if (followHum) {
+                                this.hum = HumCanceller(path, sampleRate)
+                            } else {
+                                canceller = EngineOrderCanceller(engineCylinders, harmonics, path, sampleRate)
+                            }
                             state = State.RUNNING
                         }
                     }
@@ -205,7 +228,8 @@ class AncAudioEngine(
                 val now = track.underrunCount
                 if (now != underruns) {
                     underruns = now
-                    if (canceller != null || solver != null) {
+                    if (canceller != null || hum != null || solver != null) {
+                        this.hum = null
                         canceller = null
                         solver = null
                         if (calibrations++ < MAX_CALIBRATIONS) {

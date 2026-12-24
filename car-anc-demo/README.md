@@ -12,6 +12,12 @@ replacement for a car's factory ANC hardware.
 
 ## How it works
 
+- **`HumCanceller`** — the default mode. Finds a hum of 185–216 Hz and its
+  overtone by listening, follows the pitch with a phase-locked loop, checks
+  how the mic hears the speakers at each tone, and plays the opposite. In
+  simulation with audio from one real drive, it lowered the low tone by 2–6 dB
+  and the overtone by 2–6 dB in a clean stretch, and less with other sounds
+  present. Cancelling is only for the mic's position; elsewhere it may differ.
 - **`OrderCanceller` / `EngineOrderCanceller`** — the actual DSP. For each
   engine order (fundamental + a couple of harmonics), it synthesizes a
   sine/cosine reference locked to a crankshaft-phase accumulator (driven by
@@ -53,7 +59,11 @@ ignored by Git), then run `./gradlew bundleRelease`. The bundle is written to
 
 ## Trying it out
 
-Start with the volume low. With the room quiet, press **Start**, grant the
+For the hum: press **Start** in a quiet, parked car, wait for calibration,
+then play a 200 + 400 Hz tone from another device. **Pause** compares with
+and without.
+
+For engine RPM, turn on **Use engine RPM**. Start with the volume low. With the room quiet, press **Start**, grant the
 microphone permission, and wait for calibration to finish. Then play a
 steady tone from a *different* device and set the RPM slider to match: with
 the default 4 cylinders, frequency in Hz is RPM / 30, so 6000 RPM is
@@ -61,7 +71,7 @@ the default 4 cylinders, frequency in Hz is RPM / 30, so 6000 RPM is
 low tones, so 200 Hz is a better first test than an 800 RPM idle (27 Hz).
 
 The algorithm is covered by simulation tests (`./gradlew
-testDebugUnitTest`); it has not been tested on a real device yet.
+testDebugUnitTest`).
 
 `engineCylinders` defaults to 4
 in `AncAudioEngine`'s constructor; pass 8 there to model a GM 6.2L V8 like

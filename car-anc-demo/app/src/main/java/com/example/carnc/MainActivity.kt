@@ -4,14 +4,18 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
+import android.widget.ToggleButton
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import com.example.carnc.anc.AncAudioEngine
 import com.example.carnc.anc.CarApiRpmSource
 import com.example.carnc.anc.SimulatedRpmSource
+import com.example.carnc.hum.HumCanceller
 import com.example.carnc.mictest.MicTestActivity
 import java.util.Timer
 import kotlin.concurrent.schedule
@@ -24,6 +28,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var rpmText: TextView
     private lateinit var rpmSeekBar: SeekBar
+    private lateinit var pauseButton: ToggleButton
     private var uiTimer: Timer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,6 +56,17 @@ class MainActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
             override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
         })
+
+        pauseButton = findViewById(R.id.pauseButton)
+        pauseButton.setOnCheckedChangeListener { _, checked -> engine.paused = checked }
+
+        val rpmSwitch = findViewById<SwitchCompat>(R.id.rpmSwitch)
+        rpmSwitch.setOnCheckedChangeListener { _, useRpm ->
+            stopEngine()
+            engine.followHum = !useRpm
+            rpmText.visibility = if (useRpm) View.VISIBLE else View.GONE
+            rpmSeekBar.visibility = rpmText.visibility
+        }
 
         startButton.setOnClickListener { requestPermissionAndStart() }
         stopButton.setOnClickListener { stopEngine() }
@@ -85,6 +101,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun startEngine() {
         engine.start()
+        pauseButton.isChecked = false
+        pauseButton.isEnabled = engine.followHum
         uiTimer?.cancel()
         uiTimer = Timer()
         uiTimer?.schedule(0, 250) {
@@ -95,7 +113,8 @@ class MainActivity : AppCompatActivity() {
                     AncAudioEngine.State.STOPPED -> getString(R.string.status_stopped)
                     AncAudioEngine.State.CALIBRATING -> getString(R.string.status_calibrating)
                     AncAudioEngine.State.RUNNING ->
-                        getString(R.string.status_running_level, engine.lastErrorRms)
+                        engine.humStatus?.let(::describe)
+                            ?: getString(R.string.status_running_level, engine.lastErrorRms)
                     AncAudioEngine.State.CALIBRATION_FAILED ->
                         getString(R.string.status_calibration_failed)
                     AncAudioEngine.State.AUDIO_UNSTABLE -> getString(R.string.status_audio_unstable)
@@ -106,7 +125,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun describe(hum: HumCanceller.Status): String = when (hum.state) {
+        HumCanceller.State.SEARCHING -> getString(R.string.hum_searching)
+        HumCanceller.State.LISTENING -> getString(R.string.hum_listening, hum.pitchHz)
+        HumCanceller.State.PROBING -> getString(R.string.hum_probing, hum.pitchHz)
+        HumCanceller.State.CANCELLING -> if (engine.paused) {
+            getString(R.string.hum_paused, hum.pitchHz)
+        } else {
+            val (low, high) = hum.changeDb.map {
+                if (it == null) getString(R.string.hum_not_playing) else getString(R.string.hum_change, it)
+            }
+            getString(R.string.hum_cancelling, hum.pitchHz, low, high)
+        }
+    }
+
     private fun stopEngine() {
+        pauseButton.isEnabled = false
         uiTimer?.cancel()
         uiTimer = null
         engine.stop()

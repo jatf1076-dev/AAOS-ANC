@@ -25,6 +25,7 @@
             android:layout_height="wrap_content"
             android:text="@string/app_subtitle"
             android:textSize="24sp"
+            android:gravity="center"
             android:layout_marginBottom="24dp" />
 
         <TextView
@@ -33,6 +34,7 @@
             android:layout_height="wrap_content"
             android:text="@string/status_stopped"
             android:textSize="28sp"
+            android:gravity="center"
             android:layout_marginBottom="24dp" />
 
         <TextView
@@ -40,6 +42,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="@string/rpm_label_default"
+            android:visibility="gone"
             android:textSize="28sp" />
 
         <SeekBar
@@ -47,6 +50,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="76dp"
+            android:visibility="gone"
             android:layout_marginBottom="24dp" />
 
         <LinearLayout
@@ -73,6 +77,18 @@
                 android:textSize="24sp"
                 android:text="@string/stop" />
 
+            <ToggleButton
+                android:id="@+id/pauseButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:enabled="false"
+                android:minWidth="160dp"
+                android:minHeight="76dp"
+                android:textOff="@string/hum_pause"
+                android:textOn="@string/hum_resume"
+                android:textSize="24sp" />
+
             <Button
                 android:id="@+id/micTestButton"
                 android:layout_width="wrap_content"
@@ -83,6 +99,15 @@
                 android:text="@string/mic_test_open"
                 android:textSize="24sp" />
         </LinearLayout>
+
+        <androidx.appcompat.widget.SwitchCompat
+            android:id="@+id/rpmSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:minHeight="76dp"
+            android:text="@string/use_rpm"
+            android:textSize="24sp" />
 
     </LinearLayout>
 

@@ -21,6 +21,9 @@ class SecondaryPath(
     private val decimation: Int,
     private val sampleRateHz: Int
 ) {
+    /** Delay of the strongest part of the path, in full-rate samples. */
+    val peakDelaySamples: Int = (firstLag + (taps.indices.maxByOrNull { abs(taps[it]) } ?: 0)) * decimation
+
     /** Upper end of the path's delay, in full-rate samples. */
     val delaySamples: Int = (firstLag + taps.size) * decimation
 
