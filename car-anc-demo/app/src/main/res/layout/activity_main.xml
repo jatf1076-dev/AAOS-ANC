@@ -72,6 +72,16 @@
                 android:minHeight="76dp"
                 android:textSize="24sp"
                 android:text="@string/stop" />
+
+            <Button
+                android:id="@+id/micTestButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="16dp"
+                android:minWidth="160dp"
+                android:minHeight="76dp"
+                android:text="@string/mic_test_open"
+                android:textSize="24sp" />
         </LinearLayout>
 
     </LinearLayout>

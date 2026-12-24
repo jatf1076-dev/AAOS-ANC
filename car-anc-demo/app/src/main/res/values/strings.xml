@@ -14,4 +14,13 @@
     <string name="rpm_label_vehicle">Vehicle RPM: %d</string>
     <string name="start">Start</string>
     <string name="stop">Stop</string>
+    <string name="mic_test_open">Mic test</string>
+    <string name="mic_test_start">Start test</string>
+    <string name="mic_test_back">Back</string>
+    <string name="mic_test_intro">Park, set the volume low, and play a steady 200 Hz tone from another device. The test takes under a minute and plays short tones. Stay quiet while it runs.</string>
+    <string name="mic_test_progress">Testing mode %1$d of %2$d. Keep the 200 Hz tone playing and stay quiet.</string>
+    <string name="mic_test_none">Done. No microphone mode passed the 200 Hz tone.</string>
+    <string name="mic_test_some">Done. These modes passed the 200 Hz tone: %1$s</string>
+    <string name="mic_test_stopped">Test stopped.</string>
+    <string name="mic_test_table">%1$s\n\nLast seven columns: how far each tone stands out, in dB. 12 or more means heard.\n%2$s</string>
 </resources>

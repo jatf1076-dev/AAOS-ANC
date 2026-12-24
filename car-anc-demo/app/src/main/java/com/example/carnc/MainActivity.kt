@@ -1,6 +1,7 @@
 package com.example.carnc
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Button
@@ -11,6 +12,7 @@ import androidx.core.app.ActivityCompat
 import com.example.carnc.anc.AncAudioEngine
 import com.example.carnc.anc.CarApiRpmSource
 import com.example.carnc.anc.SimulatedRpmSource
+import com.example.carnc.mictest.MicTestActivity
 import java.util.Timer
 import kotlin.concurrent.schedule
 
@@ -52,6 +54,10 @@ class MainActivity : AppCompatActivity() {
 
         startButton.setOnClickListener { requestPermissionAndStart() }
         stopButton.setOnClickListener { stopEngine() }
+        findViewById<Button>(R.id.micTestButton).setOnClickListener {
+            stopEngine() // Only one of them can use the audio at a time.
+            startActivity(Intent(this, MicTestActivity::class.java))
+        }
     }
 
     private fun requestPermissionAndStart() {
