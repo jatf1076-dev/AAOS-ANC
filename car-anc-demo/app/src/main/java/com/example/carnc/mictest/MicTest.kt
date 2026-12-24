@@ -22,7 +22,7 @@ import kotlin.math.sin
  * Tries every microphone mode Android offers and measures whether steady
  * low sounds get through, which noise cancelling depends on.
  *
- * For each mode it first listens silently for a 200 Hz tone played by
+ * For each mode it first listens silently for [EXTERNAL_TONES_HZ] played by
  * another device, then plays its own set of tones through the speakers.
  * Audio is measured in memory and discarded.
  */
@@ -33,14 +33,15 @@ class MicTest(private val context: Context) {
         /** Set if the mode could not be used at all. */
         val problem: String? = null,
         val rmsDb: Double = 0.0,
-        /** How far the other device's tone stands out, at first and after 2 s. */
-        val externalEarlyDb: Double = 0.0,
-        val externalLateDb: Double = 0.0,
+        /** How far each of [EXTERNAL_TONES_HZ] stands out at first, and after 2 s. */
+        val externalEarlyDb: List<Double> = emptyList(),
+        val externalLateDb: List<Double> = emptyList(),
         /** How far each of [OWN_TONES_HZ] stands out. */
         val ownDb: List<Double> = emptyList()
     ) {
-        val passesLowSounds: Boolean
-            get() = problem == null && externalLateDb >= HEARD_DB
+        /** The external tones that were still clearly heard at the end. */
+        val heardHz: List<Double>
+            get() = EXTERNAL_TONES_HZ.zip(externalLateDb).filter { it.second >= HEARD_DB }.map { it.first }
     }
 
     private class Mode(val name: String, val source: Int, val device: AudioDeviceInfo? = null)
@@ -150,8 +151,8 @@ class MicTest(private val context: Context) {
             return Result(
                 name = mode.name,
                 rmsDb = ToneMeter.rmsDb(listening, end - 2 * half, end),
-                externalEarlyDb = prominence(listening, half / 2, half / 2 + half, EXTERNAL_TONE_HZ),
-                externalLateDb = prominence(listening, end - half, end, EXTERNAL_TONE_HZ),
+                externalEarlyDb = EXTERNAL_TONES_HZ.map { prominence(listening, half / 2, half / 2 + half, it) },
+                externalLateDb = EXTERNAL_TONES_HZ.map { prominence(listening, end - half, end, it) },
                 ownDb = OWN_TONES_HZ.map { prominence(playing, from, playing.size, it) }
             )
         } finally {
@@ -200,9 +201,10 @@ class MicTest(private val context: Context) {
     ).onEach { it.enabled = false }
 
     companion object {
-        const val EXTERNAL_TONE_HZ = 200.0
+        /** The Bolt's hum at about 76 mph, and its overtone. */
+        val EXTERNAL_TONES_HZ = listOf(200.0, 400.0)
 
-        /** Chosen to stay clear of the external tone and its harmonics. */
+        /** Chosen to stay clear of the external tones and their harmonics. */
         val OWN_TONES_HZ = listOf(63.0, 125.0, 250.0, 500.0, 1100.0)
 
         /** A tone standing out by this much is clearly audible to the app. */

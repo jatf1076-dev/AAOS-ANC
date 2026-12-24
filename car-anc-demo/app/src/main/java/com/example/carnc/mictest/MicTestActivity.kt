@@ -54,11 +54,13 @@ class MicTestActivity : AppCompatActivity() {
                 runOnUiThread {
                     startButton.isEnabled = true
                     table.text = getString(R.string.mic_test_table, format(results), micTest.describeInputs())
-                    val passing = results.filter { it.passesLowSounds }
+                    val passing = results.filter { it.heardHz.isNotEmpty() }
                     status.text = if (passing.isEmpty()) {
                         getString(R.string.mic_test_none)
                     } else {
-                        getString(R.string.mic_test_some, passing.joinToString { it.name })
+                        getString(R.string.mic_test_some, passing.joinToString { r ->
+                            r.name + r.heardHz.joinToString("+", " (", " Hz)") { "%.0f".format(Locale.US, it) }
+                        })
                     }
                 }
             }
@@ -75,16 +77,22 @@ class MicTestActivity : AppCompatActivity() {
     }
 
     private fun format(results: List<MicTest.Result>): String {
-        val header = "%-13s%6s%8s%8s |%s".format(
-            Locale.US, "Mode", "Level", "200 at", "200 at",
-            MicTest.OWN_TONES_HZ.joinToString("") { "%6.0f".format(Locale.US, it) }
-        ) + "\n%-13s%6s%8s%8s |%s".format(Locale.US, "", "dB", "start", "end", "   car speaker tones, Hz")
+        fun numbers(values: List<Double>) =
+            values.joinToString("") { "%6.0f".format(Locale.US, it) }
+
+        val header = "%-13s%6s |%12s |%12s |%s".format(
+            Locale.US, "Mode", "Level", "At start", "At end", "  Car speaker tones"
+        ) + "\n%-13s%6s |%s |%s |%s".format(
+            Locale.US, "Hz", "dB",
+            numbers(MicTest.EXTERNAL_TONES_HZ), numbers(MicTest.EXTERNAL_TONES_HZ), numbers(MicTest.OWN_TONES_HZ)
+        )
         return header + results.joinToString("") { r ->
             "\n%-13s".format(Locale.US, r.name) + if (r.problem != null) {
                 "  ${r.problem}"
             } else {
-                "%6.0f%8.0f%8.0f |".format(Locale.US, r.rmsDb, r.externalEarlyDb, r.externalLateDb) +
-                    r.ownDb.joinToString("") { "%6.0f".format(Locale.US, it) }
+                "%6.0f |%s |%s |%s".format(
+                    Locale.US, r.rmsDb, numbers(r.externalEarlyDb), numbers(r.externalLateDb), numbers(r.ownDb)
+                )
             }
         }
     }
