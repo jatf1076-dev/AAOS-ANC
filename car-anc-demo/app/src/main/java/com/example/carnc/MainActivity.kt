@@ -3,86 +3,111 @@ package com.example.carnc
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
-import android.view.View
+import android.os.Handler
+import android.os.Looper
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
 import com.example.carnc.anc.AncAudioEngine
-import com.example.carnc.anc.CarApiRpmSource
-import com.example.carnc.anc.SimulatedRpmSource
+import com.example.carnc.hum.CarSpeed
+import com.example.carnc.hum.DriveLog
+import com.example.carnc.hum.HumBand
 import com.example.carnc.hum.HumCanceller
+import com.example.carnc.hum.HumService
 import com.example.carnc.mictest.MicTestActivity
-import java.util.Timer
-import kotlin.concurrent.schedule
+import kotlin.math.roundToInt
 
+/**
+ * Starts and stops [HumService], which does the work and carries on when the
+ * car covers this screen.
+ */
 class MainActivity : AppCompatActivity() {
 
-    private val sliderRpm = SimulatedRpmSource(initialRpm = 800.0)
-    private lateinit var rpmSource: CarApiRpmSource
     private lateinit var engine: AncAudioEngine
     private lateinit var statusText: TextView
-    private lateinit var rpmText: TextView
-    private lateinit var rpmSeekBar: SeekBar
+    private lateinit var speedText: TextView
+    private lateinit var driveText: TextView
     private lateinit var pauseButton: Button
-    private var uiTimer: Timer? = null
+    private lateinit var syncBars: List<SeekBar>
+    private lateinit var syncTexts: List<TextView>
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val refresh = object : Runnable {
+        override fun run() {
+            show()
+            handler.postDelayed(this, 250)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-
-        // engineCylinders defaults to 4; pass e.g. 8 to model a GM 6.2L V8
-        // like the one in a Tahoe, Suburban, Yukon, or Escalade.
-        rpmSource = CarApiRpmSource(applicationContext, sliderRpm)
-        engine = AncAudioEngine(applicationContext, rpmSource)
+        engine = HumService.engine(this)
 
         statusText = findViewById(R.id.statusText)
-        rpmText = findViewById(R.id.rpmText)
-        val startButton = findViewById<Button>(R.id.startButton)
-        val stopButton = findViewById<Button>(R.id.stopButton)
-        rpmSeekBar = findViewById(R.id.rpmSeekBar)
-
-        rpmSeekBar.max = 6000
-        rpmSeekBar.progress = 800
-        rpmSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                sliderRpm.setRpm(progress.toDouble())
-                showRpm()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-            override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-        })
-
+        speedText = findViewById(R.id.speedText)
+        driveText = findViewById(R.id.driveText)
         pauseButton = findViewById(R.id.pauseButton)
-        pauseButton.setOnClickListener { setPaused(!engine.paused) }
+        syncBars = listOf(findViewById(R.id.syncLowBar), findViewById(R.id.syncHighBar))
+        syncTexts = listOf(findViewById(R.id.syncLowText), findViewById(R.id.syncHighText))
 
-        val rpmSwitch = findViewById<SwitchCompat>(R.id.rpmSwitch)
-        rpmSwitch.setOnCheckedChangeListener { _, useRpm ->
-            stopEngine()
-            engine.followHum = !useRpm
-            rpmText.visibility = if (useRpm) View.VISIBLE else View.GONE
-            rpmSeekBar.visibility = rpmText.visibility
-        }
-
-        startButton.setOnClickListener { requestPermissionAndStart() }
-        stopButton.setOnClickListener { stopEngine() }
+        findViewById<Button>(R.id.startButton).setOnClickListener { requestPermissionsAndStart() }
+        findViewById<Button>(R.id.stopButton).setOnClickListener { HumService.stop(this) }
+        pauseButton.setOnClickListener { engine.paused = !engine.paused }
         findViewById<Button>(R.id.micTestButton).setOnClickListener {
-            stopEngine() // Only one of them can use the audio at a time.
+            HumService.stop(this) // Only one of them can use the audio at a time.
             startActivity(Intent(this, MicTestActivity::class.java))
         }
+
+        val saved = getPreferences(MODE_PRIVATE)
+        syncBars.forEachIndexed { t, bar ->
+            bar.max = 360 / SYNC_STEP
+            bar.progress = saved.getInt("sync$t", 0) / SYNC_STEP + bar.max / 2
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) = applySync()
+                override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
+                override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
+            })
+        }
+        findViewById<Button>(R.id.syncResetButton).setOnClickListener {
+            syncBars.forEach { it.progress = it.max / 2 }
+        }
+        applySync()
     }
 
-    private fun requestPermissionAndStart() {
-        val granted = ActivityCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_MIC)
-            return
-        }
-        startEngine()
+    private fun applySync() {
+        val degrees = syncBars.map { (it.progress - it.max / 2) * SYNC_STEP }
+        engine.syncDegrees = degrees.map { it.toDouble() }
+        syncTexts[0].text = getString(R.string.sync_low, degrees[0])
+        syncTexts[1].text = getString(R.string.sync_high, degrees[1])
+        getPreferences(MODE_PRIVATE).edit().apply {
+            degrees.forEachIndexed { t, value -> putInt("sync$t", value) }
+        }.apply()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        handler.post(refresh)
+    }
+
+    override fun onStop() {
+        handler.removeCallbacks(refresh)
+        super.onStop()
+    }
+
+    private fun granted(permission: String) =
+        ActivityCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestPermissionsAndStart() {
+        val wanted = mutableListOf(Manifest.permission.RECORD_AUDIO, CarSpeed.PERMISSION)
+        if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
+        val missing = wanted.filterNot(::granted)
+        if (missing.isEmpty()) HumService.start(this)
+        else ActivityCompat.requestPermissions(this, missing.toTypedArray(), REQUEST_PERMISSIONS)
     }
 
     override fun onRequestPermissionsResult(
@@ -91,85 +116,70 @@ class MainActivity : AppCompatActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_MIC && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            startEngine()
-        } else {
-            statusText.text = getString(R.string.status_mic_denied)
+        if (requestCode != REQUEST_PERMISSIONS || permissions.isEmpty()) return
+        // Only the mic is essential.
+        micDenied = !granted(Manifest.permission.RECORD_AUDIO)
+        if (!micDenied) HumService.start(this)
+    }
+
+    private var micDenied = false
+
+    private fun show() {
+        val state = engine.state
+        statusText.text = when (state) {
+            AncAudioEngine.State.STOPPED ->
+                getString(if (micDenied) R.string.status_mic_denied else R.string.status_stopped)
+            AncAudioEngine.State.CALIBRATING -> getString(R.string.status_calibrating)
+            AncAudioEngine.State.RUNNING -> engine.humStatus?.let(::describe).orEmpty()
+            AncAudioEngine.State.MIC_BLOCKED -> getString(R.string.status_mic_blocked)
+            AncAudioEngine.State.CALIBRATION_FAILED -> getString(R.string.status_calibration_failed)
+            AncAudioEngine.State.AUDIO_UNSTABLE -> getString(R.string.status_audio_unstable)
+            AncAudioEngine.State.AUDIO_UNAVAILABLE -> getString(R.string.status_audio_unavailable)
         }
-    }
-
-    private fun startEngine() {
-        engine.start()
-        setPaused(false)
-        pauseButton.isEnabled = engine.followHum
-        uiTimer?.cancel()
-        uiTimer = Timer()
-        uiTimer?.schedule(0, 250) {
-            runOnUiThread {
-                if (uiTimer == null) return@runOnUiThread
-                showRpm()
-                statusText.text = when (engine.state) {
-                    AncAudioEngine.State.STOPPED -> getString(R.string.status_stopped)
-                    AncAudioEngine.State.CALIBRATING -> getString(R.string.status_calibrating)
-                    AncAudioEngine.State.RUNNING ->
-                        engine.humStatus?.let(::describe)
-                            ?: getString(R.string.status_running_level, engine.lastErrorRms)
-                    AncAudioEngine.State.CALIBRATION_FAILED ->
-                        getString(R.string.status_calibration_failed)
-                    AncAudioEngine.State.AUDIO_UNSTABLE -> getString(R.string.status_audio_unstable)
-                    AncAudioEngine.State.AUDIO_UNAVAILABLE ->
-                        getString(R.string.status_audio_unavailable)
-                }
-            }
+        pauseButton.isEnabled = state == AncAudioEngine.State.RUNNING
+        pauseButton.setText(if (engine.paused) R.string.hum_resume else R.string.hum_pause)
+        speedText.text = when {
+            state == AncAudioEngine.State.STOPPED -> getString(R.string.speed_stopped)
+            !granted(CarSpeed.PERMISSION) -> getString(R.string.speed_denied)
+            else -> engine.mph?.let { getString(R.string.speed, it) } ?: getString(R.string.speed_unknown)
         }
+        driveText.text = engine.driveLog.summary()?.let(::describe) ?: getString(R.string.drive_none)
     }
 
-    private fun setPaused(paused: Boolean) {
-        engine.paused = paused
-        pauseButton.setText(if (paused) R.string.hum_resume else R.string.hum_pause)
-    }
-
-    private fun describe(hum: HumCanceller.Status): String = when (hum.state) {
-        HumCanceller.State.SEARCHING -> getString(R.string.hum_searching)
-        HumCanceller.State.LISTENING -> getString(R.string.hum_listening, hum.pitchHz)
-        HumCanceller.State.PROBING -> getString(R.string.hum_probing, hum.pitchHz)
-        HumCanceller.State.CANCELLING -> if (engine.paused) {
-            getString(R.string.hum_paused, hum.pitchHz)
-        } else {
-            val (low, high) = hum.changeDb.map {
-                if (it == null) getString(R.string.hum_not_playing) else getString(R.string.hum_change, it)
-            }
+    private fun describe(hum: HumCanceller.Status): String = when {
+        HumBand.forSpeed(engine.mph) == null -> getString(R.string.hum_too_slow, HumBand.MIN_MPH)
+        hum.state == HumCanceller.State.SEARCHING -> getString(R.string.hum_searching)
+        hum.state == HumCanceller.State.LISTENING -> getString(R.string.hum_listening, hum.pitchHz)
+        hum.state == HumCanceller.State.PROBING -> getString(R.string.hum_probing, hum.pitchHz)
+        engine.paused -> getString(R.string.hum_paused, hum.pitchHz)
+        else -> {
+            val (low, high) = hum.changeDb.map(::change)
             getString(R.string.hum_cancelling, hum.pitchHz, low, high)
         }
     }
 
-    private fun stopEngine() {
-        setPaused(false)
-        pauseButton.isEnabled = false
-        uiTimer?.cancel()
-        uiTimer = null
-        engine.stop()
-        showRpm()
-        statusText.text = getString(R.string.status_stopped)
-    }
+    private fun change(db: Double?): String =
+        if (db == null) getString(R.string.hum_not_playing) else getString(R.string.hum_change, db)
 
-    private fun showRpm() {
-        val fromVehicle = rpmSource.usingVehicle
-        rpmSeekBar.isEnabled = !fromVehicle
-        rpmText.text = getString(
-            if (fromVehicle) R.string.rpm_label_vehicle else R.string.rpm_label,
-            rpmSource.currentRpm().toInt()
+    private fun describe(drive: DriveLog.Summary): String {
+        fun time(doing: DriveLog.Doing) = drive.seconds.getValue(doing).roundToInt().let { "%d:%02d".format(it / 60, it % 60) }
+        val total = drive.totalSeconds.roundToInt()
+        return getString(
+            R.string.drive_summary,
+            "%d:%02d".format(total / 60, total % 60),
+            time(DriveLog.Doing.CANCELLING),
+            time(DriveLog.Doing.SEARCHING),
+            time(DriveLog.Doing.TOO_SLOW),
+            time(DriveLog.Doing.MIC_BLOCKED),
+            drive.changeDb[0]?.let { getString(R.string.hum_change, it) } ?: "–",
+            drive.changeDb[1]?.let { getString(R.string.hum_change, it) } ?: "–",
+            drive.hzPerMph?.let { "%.3f".format(it) } ?: "–",
+            drive.dropouts
         )
     }
 
-    // The car covers this screen while driving, and Android silences the mic
-    // of a hidden app. Without the mic we'd be playing sound blind, so stop.
-    override fun onStop() {
-        if (uiTimer != null) stopEngine()
-        super.onStop()
-    }
-
-    companion object {
-        private const val REQUEST_MIC = 42
+    private companion object {
+        const val REQUEST_PERMISSIONS = 42
+        const val SYNC_STEP = 5
     }
 }

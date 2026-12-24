@@ -24,9 +24,6 @@ class SecondaryPath(
     /** Delay of the strongest part of the path, in full-rate samples. */
     val peakDelaySamples: Int = (firstLag + (taps.indices.maxByOrNull { abs(taps[it]) } ?: 0)) * decimation
 
-    /** Upper end of the path's delay, in full-rate samples. */
-    val delaySamples: Int = (firstLag + taps.size) * decimation
-
     /** Largest gain in the band we cancel; used to avoid boosting frequencies the speaker can't play. */
     val peakGain: Double
 

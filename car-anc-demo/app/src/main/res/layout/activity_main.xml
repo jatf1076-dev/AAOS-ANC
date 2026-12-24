@@ -38,19 +38,12 @@
             android:layout_marginBottom="24dp" />
 
         <TextView
-            android:id="@+id/rpmText"
+            android:id="@+id/speedText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/rpm_label_default"
-            android:visibility="gone"
-            android:textSize="28sp" />
-
-        <SeekBar
-            android:id="@+id/rpmSeekBar"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:minHeight="76dp"
-            android:visibility="gone"
+            android:gravity="center"
+            android:text="@string/speed_stopped"
+            android:textSize="24sp"
             android:layout_marginBottom="24dp" />
 
         <LinearLayout
@@ -99,13 +92,54 @@
                 android:textSize="24sp" />
         </LinearLayout>
 
-        <androidx.appcompat.widget.SwitchCompat
-            android:id="@+id/rpmSwitch"
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
+            android:layout_marginTop="24dp"
+            android:gravity="center"
+            android:text="@string/sync_title"
+            android:textSize="24sp" />
+
+        <TextView
+            android:id="@+id/syncLowText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="24sp" />
+
+        <SeekBar
+            android:id="@+id/syncLowBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/sync_title"
+            android:minHeight="76dp" />
+
+        <TextView
+            android:id="@+id/syncHighText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="24sp" />
+
+        <SeekBar
+            android:id="@+id/syncHighBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/sync_title"
+            android:minHeight="76dp" />
+
+        <Button
+            android:id="@+id/syncResetButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:minHeight="76dp"
-            android:text="@string/use_rpm"
+            android:text="@string/sync_reset"
+            android:textSize="24sp" />
+
+        <TextView
+            android:id="@+id/driveText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:gravity="center"
             android:textSize="24sp" />
 
     </LinearLayout>

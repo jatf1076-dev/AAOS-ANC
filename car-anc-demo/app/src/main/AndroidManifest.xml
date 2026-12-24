@@ -3,9 +3,13 @@
 
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Only granted to platform-signed or privileged system apps. Without
-         it the app falls back to the RPM slider; see CarApiRpmSource. -->
-    <uses-permission android:name="android.car.permission.CAR_ENGINE_DETAILED" />
+    <!-- The hum's pitch follows the car's speed. The app also works without. -->
+    <uses-permission android:name="android.car.permission.CAR_SPEED" />
+
+    <!-- Keeps the mic working while the car covers the screen on the road. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature
         android:name="android.hardware.type.automotive"
@@ -39,5 +43,10 @@
         <activity
             android:name=".mictest.MicTestActivity"
             android:exported="false" />
+
+        <service
+            android:name=".hum.HumService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
     </application>
 </manifest>

@@ -27,14 +27,27 @@ import kotlin.math.sin
  * chasing noise only adds sound.
  *
  * If the hum is lost it goes quiet and searches again, and if a tone gets
- * louder instead of quieter it goes quiet and probes again. Each tone is handled as a phasor (amplitude and phase) every [BLOCK] samples.
+ * louder instead of quieter it goes quiet and probes again.
+ *
+ * Everything we play is based on sound from a moment ago, so a voice at the
+ * hum's pitch would come back as an echo. Output may therefore only get louder
+ * gradually, as a real hum does.
+ *
+ * Each tone is handled as a phasor (amplitude and phase) every [BLOCK] samples.
  */
 class HumCanceller(
     private val path: SecondaryPath,
-    private val sampleRateHz: Int,
-    private val minHz: Double = 185.0,
-    private val maxHz: Double = 216.0
+    private val sampleRateHz: Int
 ) {
+    /** Where the lower tone can be, or null to stay silent. See [HumBand]. */
+    @Volatile var band: HumBand? = HumBand.PARKED
+
+    /**
+     * Shifts each tone we play by this many degrees of its own cycle. The mic
+     * isn't where the listener's ears are, so the best timing can differ there.
+     */
+    @Volatile var syncDegrees: List<Double> = listOf(0.0, 0.0)
+
     @Volatile
     private var published = Status(State.SEARCHING, 0.0, listOf(null, null))
 
@@ -97,19 +110,30 @@ class HumCanceller(
     private val slow = Array(TONES) { Phasor.ZERO }
     private val slowPower = DoubleArray(TONES)
     private val slowMicPower = DoubleArray(TONES)
+    private val slowAlignedPower = DoubleArray(TONES)
     private val slowMatch = DoubleArray(TONES)
     private val slowOwnPower = DoubleArray(TONES)
+    private val level = DoubleArray(TONES)
+    private var retrySeconds = RETRY_SECONDS
+    private val bestRatio = DoubleArray(TONES) { 1.0 }
+    private val recentRatio = DoubleArray(TONES) { 1.0 }
+    private var worseBlocks = 0
     private var lostBlocks = 0
     private var probed = 0
     private val fit = ProbeFit()
-    private val search = HumSearch(sampleRateHz, minHz, maxHz)
+    private val search = HumSearch(sampleRateHz)
 
     private val window = DoubleArray(WINDOW) { 1 - cos(2 * PI * (it + 0.5) / WINDOW) }
     private val windowSum = window.sum()
 
     fun process(mic: Float): Float {
+        val band = band
+        if (band == null) {
+            if (state != State.SEARCHING) restart()
+            return 0f
+        }
         if (state == State.SEARCHING) {
-            search.add(mic)?.let {
+            search.add(mic, band)?.let {
                 pitchHz = it
                 enter(State.LISTENING)
             }
@@ -143,6 +167,7 @@ class HumCanceller(
     }
 
     private fun endBlock() {
+        val band = band ?: return
         val now = blocks % history
         phases[now] = phase
         val hum = Array(TONES) { Phasor.ZERO }
@@ -162,20 +187,30 @@ class HumCanceller(
             val own = correction[t] * ownSound(t)
             hum[t] = mic - own
             // How much of our sound really opposed the hum when it arrived.
-            slowMatch[t] -= (hum[t].re * own.re + hum[t].im * own.im + slowMatch[t]) * SLOW_GAIN
+            // Judge our timing without the listener's own shift, which is on purpose.
+            val aligned = own * Phasor.polar(1.0, -Math.toRadians(syncDegrees[t]))
+            slowMatch[t] -= (hum[t].re * aligned.re + hum[t].im * aligned.im + slowMatch[t]) * SLOW_GAIN
+            val alignedMic = (hum[t] + aligned).abs
+            recentRatio[t] += ((alignedMic / maxOf(hum[t].abs, 1e-15)).let { it * it }.coerceAtMost(4.0) - recentRatio[t]) * 0.1
+            slowAlignedPower[t] += (alignedMic * alignedMic - slowAlignedPower[t]) * SLOW_GAIN
             slowOwnPower[t] += (own.abs * own.abs - slowOwnPower[t]) * SLOW_GAIN
             hums[t].copyInto(hums[t], 0, 1)
             hums[t][LAG] = hum[t]
         }
         for (t in 0 until TONES) {
             steady[t] = steady[t] + (hum[t] - steady[t]) * STEADY_GAIN
+            if (state != State.PROBING || t != probed) {
+                val now = steady[t].abs
+                level[t] = if (now < level[t]) level[t] + (now - level[t]) * LEVEL_FALL
+                else minOf(now, maxOf(level[t] * LEVEL_RISE, if (state == State.LISTENING) now else 0.0))
+            }
             slow[t] = slow[t] + (hum[t] - slow[t]) * SLOW_GAIN
             slowPower[t] += (hum[t].abs * hum[t].abs - slowPower[t]) * SLOW_GAIN
             slowMicPower[t] += (micLevel[t] * micLevel[t] - slowMicPower[t]) * SLOW_GAIN
         }
         val pitchError = pitchError()
         pitchRate = (pitchRate * RATE_LEAK + RATE_GAIN * pitchError / blockSeconds).coerceIn(-MAX_RATE, MAX_RATE)
-        pitchHz = (pitchHz + PITCH_GAIN * pitchError + pitchRate * blockSeconds).coerceIn(minHz - 10, maxHz + 10)
+        pitchHz = (pitchHz + PITCH_GAIN * pitchError + pitchRate * blockSeconds).coerceIn(band.minHz, band.maxHz)
 
         when (state) {
             State.LISTENING -> if (seconds() > LISTEN_SECONDS) startProbe(0)
@@ -187,11 +222,17 @@ class HumCanceller(
             previousOutput[t] = output[t]
             output[t] = when {
                 state != State.LISTENING && !muted && usable[t] && !(state == State.PROBING && t == probed) ->
-                    opposite(t, steady[t], pitchError) * strength(t)
+                    opposite(t, gradual(t), pitchError) * strength(t)
                 state == State.PROBING && t == probed -> output[t] + (probeSound(t) - output[t]) * 0.25
                 else -> output[t] * 0.75
             }
         }
+    }
+
+    /** The hum, limited to the level it has built up to. */
+    private fun gradual(t: Int): Phasor {
+        val now = steady[t].abs
+        return if (now > level[t]) steady[t] * (level[t] / now) else steady[t]
     }
 
     private val strengths = DoubleArray(TONES)
@@ -209,17 +250,38 @@ class HumCanceller(
         val lost = (0 until TONES).all { slow[it].abs * slow[it].abs < LOST_STEADINESS * slowPower[it] }
         lostBlocks = if (lost) lostBlocks + 1 else 0
         if (lostBlocks * blockSeconds > LOST_SECONDS) {
-            silence()
-            blocks = 0
-            enter(State.SEARCHING)
-        } else if ((0 until TONES).any { usable[it] && slowMicPower[it] > WORSE * slowPower[it] }) {
-            startProbe((0 until TONES).first { usable[it] && slowMicPower[it] > WORSE * slowPower[it] })
-        } else if (seconds() > RETRY_SECONDS && !usable.all { it }) {
+            restart()
+        } else if ((0 until TONES).any { usable[it] && slowAlignedPower[it] > WORSE * slowPower[it] }) {
+            startProbe((0 until TONES).first { usable[it] && slowAlignedPower[it] > WORSE * slowPower[it] })
+        } else if (worseThanBefore() && seconds() > retrySeconds) {
+            retrySeconds *= 2
+            startProbe(0)
+            tried.fill(false)
+        } else if (seconds() > retrySeconds && !usable.all { it }) {
+            retrySeconds *= 2 // Probes are audible, so don't keep nagging.
             startProbe(usable.indexOf(false))
         }
     }
 
-    private fun silence() {
+    /** True once we have clearly helped less than before for a while, as after a volume change. */
+    private fun worseThanBefore(): Boolean {
+        var before = 0.0
+        var now = 0.0
+        for (t in 0 until TONES) if (usable[t]) {
+            bestRatio[t] = minOf(bestRatio[t], slowAlignedPower[t] / maxOf(slowPower[t], 1e-30))
+            before += bestRatio[t]
+            // Judged moment by moment, so the gaps between words clear us.
+            now += recentRatio[t]
+        }
+        worseBlocks = if (now > 4 * before && now > 0.3 * usable.count { it }) worseBlocks + 1 else 0
+        return worseBlocks * blockSeconds > WORSE_SECONDS
+    }
+
+    private fun restart() {
+        blocks = 0
+        enter(State.SEARCHING)
+        publish()
+        retrySeconds = RETRY_SECONDS
         lostBlocks = 0
         inBlock = 0
         pitchRate = 0.0
@@ -231,6 +293,8 @@ class HumCanceller(
             output[t] = Phasor.ZERO
             previousOutput[t] = Phasor.ZERO
             steady[t] = Phasor.ZERO
+            level[t] = 0.0
+            hums[t].fill(Phasor.ZERO)
         }
     }
 
@@ -242,7 +306,8 @@ class HumCanceller(
         val delay = delayBlocks * blockSeconds
         val lead = (WINDOW / 2 + (1 - STEADY_GAIN) / STEADY_GAIN) * blockSeconds + delay
         val turned = hum * Phasor.polar(1.0, (t + 1) * PI * (2 * pitchError * lead + pitchRate * delay * delay))
-        val wanted = turned * -1.0 / (correction[t] * response(t))
+        val sync = Phasor.polar(1.0, Math.toRadians(syncDegrees[t]))
+        val wanted = turned * sync * -1.0 / (correction[t] * response(t))
         limited[t] = wanted.abs > MAX_OUTPUT
         return if (limited[t]) wanted * (MAX_OUTPUT / wanted.abs) else wanted
     }
@@ -301,7 +366,7 @@ class HumCanceller(
         probed = tone
         usable[tone] = false
         fit.clear()
-        probeLevel = maxOf(0.5 * steady[tone].abs / response(tone).abs, MIN_PROBE).coerceAtMost(MAX_OUTPUT / 2)
+        probeLevel = maxOf(PROBE_SHARE * level[tone] / response(tone).abs, MIN_PROBE).coerceAtMost(MAX_OUTPUT / 2)
         enter(State.PROBING)
     }
 
@@ -321,6 +386,8 @@ class HumCanceller(
         usable[t] = measured.abs in 0.2..5.0 && measured.abs > PROBE_MARGIN * fit.background()
         if (usable[t]) correction[t] = measured
         strengths[t] = 0.7
+        bestRatio[t] = 1.0
+        worseBlocks = 0
         steady[t] = Phasor.ZERO
         tried[t] = true
         val next = tried.indexOf(false)
@@ -383,9 +450,13 @@ class HumCanceller(
         private const val LOST_SECONDS = 2.0
         private const val MIN_STRENGTH = 0.1
         private const val WORSE = 1.6
+        private const val WORSE_SECONDS = 4.0
         private const val PROBE_SECONDS = 3.2
         private const val PROBE_OFFSET_HZ = 4.0
         private const val PROBE_MARGIN = 2.5
+        private const val PROBE_SHARE = 0.35 // of the hum's level
+        private const val LEVEL_RISE = 1.012 // 10 dB per second
+        private const val LEVEL_FALL = 0.1
         private const val MIN_PROBE = 0.01
         private val ONE = Phasor(1.0, 0.0)
     }
@@ -415,26 +486,32 @@ data class Phasor(val re: Double, val im: Double) {
  * Looks for a tone and its overtone in one-second snapshots. Checks one pitch
  * per block of samples so it never holds up the audio thread.
  */
-internal class HumSearch(sampleRateHz: Int, minHz: Double, maxHz: Double) {
+internal class HumSearch(sampleRateHz: Int) {
     private val decimation = (sampleRateHz / 3000.0).roundToInt().coerceAtLeast(1)
     private val rate = sampleRateHz.toDouble() / decimation
-    private val pitches = generateSequence(minHz) { it + 0.25 }.takeWhile { it <= maxHz }.toList()
     private val snapshot = FloatArray(rate.toInt())
-    private val lower = DoubleArray(pitches.size)
-    private val upper = DoubleArray(pitches.size)
+    private var pitches = emptyList<Double>()
+    private var lower = DoubleArray(0)
+    private var upper = DoubleArray(0)
     private var filled = 0
     private var checked = 0
     private var sum = 0f
     private var n = 0
 
-    /** Returns the pitch once a hum clearly stands out. */
-    fun add(sample: Float): Double? {
+    /** Returns the pitch once a hum clearly stands out within [band]. */
+    fun add(sample: Float, band: HumBand): Double? {
         sum += sample
         if (++n % decimation != 0) return null
         val value = sum / decimation
         sum = 0f
         if (filled < snapshot.size) {
             snapshot[filled++] = value
+            if (filled == snapshot.size) {
+                pitches = generateSequence(band.minHz) { it + 0.25 }.takeWhile { it <= band.maxHz }.toList()
+                lower = DoubleArray(pitches.size)
+                upper = DoubleArray(pitches.size)
+                checked = 0
+            }
             return null
         }
         if (n % (decimation * 32) != 0) return null
@@ -442,7 +519,6 @@ internal class HumSearch(sampleRateHz: Int, minHz: Double, maxHz: Double) {
         upper[checked] = power(2 * pitches[checked])
         if (++checked < pitches.size) return null
         filled = 0
-        checked = 0
         val lowerTypical = maxOf(lower.sorted()[lower.size / 2], 1e-20)
         val upperTypical = maxOf(upper.sorted()[upper.size / 2], 1e-20)
         val best = pitches.indices.maxByOrNull { lower[it] / lowerTypical + upper[it] / upperTypical }!!

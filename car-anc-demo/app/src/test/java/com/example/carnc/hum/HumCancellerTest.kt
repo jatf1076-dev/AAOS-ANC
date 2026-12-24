@@ -27,6 +27,7 @@ class HumCancellerTest {
         private val random = Random(5)
         private var n = 0
         var peak = 0f
+        var ownPeak = 0f
 
         fun mic(hum: Float): Float {
             var y = hum + hiss * (random.nextFloat() - 0.5f)
@@ -50,10 +51,12 @@ class HumCancellerTest {
 
     /** Runs [seconds] of [hum] and compares each tone at the mic with and without our sound. */
     private fun run(
-        car: Car, seconds: Int, path: SecondaryPath = car.calibrate(), from: Int = 14, hum: (Int) -> Float
+        car: Car, seconds: Int, path: SecondaryPath = car.calibrate(), from: Int = 14, sync: List<Double> = listOf(0.0, 0.0),
+        mph: ((Int) -> Double)? = null, hum: (Int) -> Float
     ): Outcome {
         car.peak = 0f
         val active = HumCanceller(path, fs)
+        active.syncDegrees = sync
         val with = DoubleArray(2)
         val without = DoubleArray(2)
         // Low-passed phasors at each tone: [tone * 2 + (0 with, 1 without)]
@@ -63,8 +66,10 @@ class HumCancellerTest {
         val states = IntArray(4)
         for (n in 0 until seconds * fs) {
             val h = hum(n)
+            if (mph != null && n % 4800 == 0) active.band = HumBand.forSpeed(mph(n))
             val mic = car.mic(h)
             car.play(active.process(mic))
+            if (n >= from * fs) car.ownPeak = maxOf(car.ownPeak, abs(mic - h))
             phase += 2 * PI * active.pitchHz / fs
             for (t in 0..1) {
                 val c = kotlin.math.cos((t + 1) * phase)
@@ -129,6 +134,53 @@ class HumCancellerTest {
         for (c in o.changeDb) assertTrue("$c dB", c < -12)
     }
 
+    @Test fun survivesAVolumeChange() {
+        val car = Car(100)
+        val path = car.calibrate()
+        val hum = steady(0.0003f)
+        val o = run(car, 40, path, from = 32) { n -> if (n == 15 * fs) car.gain *= 3; hum(n) }
+        println("volume x3 change=%.1f / %.1f dB".format(o.changeDb[0], o.changeDb[1]))
+        for (c in o.changeDb) assertTrue("$c dB", c < -12)
+    }
+
+    /** A voice that happens to hit the hum's pitch must not come back as a loud echo. */
+    @Test fun doesNotEchoAVoice() {
+        val car = Car(120)
+        val hum = steady(0.0003f)
+        run(car, 40) { n ->
+            val t = n.toDouble() / fs
+            val word = if (t > 14 && t % 1.3 < 0.25) sin(PI * (t % 1.3) / 0.25) else 0.0
+            hum(n) + (0.002 * word * (sin(2 * PI * 203 * t) + sin(2 * PI * 406 * t))).toFloat()
+        }
+        // The hum alone needs a peak of about 0.0006 from us; the voice peaks at 0.0046.
+        println("voice: our peak at the mic=%.5f".format(car.ownPeak))
+        assertTrue("${car.ownPeak}", car.ownPeak < 0.0014f)
+    }
+
+    @Test fun syncShiftsOurSoundWithoutUpsettingTheApp() {
+        val straight = run(Car(100), 24, hum = steady(0.0003f))
+        // At 60 degrees our sound is as loud as the hum but only half opposed: no net change.
+        val shifted = run(Car(100), 24, sync = listOf(60.0, 0.0), hum = steady(0.0003f))
+        println("sync 60/0: change=%.1f / %.1f dB".format(shifted.changeDb[0], shifted.changeDb[1]))
+        assertEquals(0.0, shifted.changeDb[0], 1.0)
+        assertTrue(shifted.changeDb[1] < -20)
+        assertEquals(straight.canceller.state, shifted.canceller.state)
+        assertTrue(shifted.canceller.usable[0])
+    }
+
+    @Test fun usesTheCarsSpeed() {
+        assertEquals(HumBand.PARKED, HumBand.forSpeed(null))
+        assertEquals(HumBand.PARKED, HumBand.forSpeed(0.0))
+        assertEquals(null, HumBand.forSpeed(30.0))
+        // A 200 Hz tone is not the hum at 60 mph, where it would be near 157 Hz.
+        val wrong = Car(100)
+        run(wrong, 12, mph = { 60.0 }, hum = steady(0.0005f))
+        assertEquals(0f, wrong.peak)
+        val o = run(Car(100), 20, mph = { 60.0 }) { n -> (0.0005 * sin(2 * PI * 157.0 * n / fs)).toFloat() }
+        println("60 mph change=%.1f dB".format(o.changeDb[0]))
+        assertTrue(o.changeDb[0] < -15)
+    }
+
     @Test fun staysQuietWhenThereIsNoHum() {
         val car = Car(100)
         val o = run(car, 12) { 0f }
@@ -157,10 +209,17 @@ class HumCancellerTest {
         assumeTrue(file?.exists() == true)
         val floats = ByteBuffer.wrap(file!!.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer()
         val x = FloatArray(floats.remaining()).also { floats.get(it) }
-        for (delayMs in listOf(40, 120, 200)) for ((from, to) in listOf(12 to 33, 14 to x.size / fs - 1)) {
-            val o = run(Car(delayMs), to, from = from) { n -> 0.02f * x[n] }
-            println("REAL DRIVE $from-$to s delay=$delayMs ms change=%.1f / %.1f dB usable=${o.canceller.usable.toList()} pitch=%.1f"
-                .format(o.changeDb[0], o.changeDb[1], o.canceller.pitchHz))
-        }
+        // Display readings from the same video: second to mph.
+        val speeds = listOf(
+            0 to 78, 2 to 77, 3 to 75, 4 to 74, 5 to 73, 7 to 74, 9 to 76, 10 to 77, 13 to 78, 18 to 77, 19 to 76,
+            21 to 75, 26 to 76, 35 to 77, 39 to 78, 41 to 79, 44 to 80
+        )
+        val mph = { n: Int -> speeds.last { it.first <= n / fs }.second.toDouble() }
+        for (useSpeed in listOf(false, true)) for (delayMs in listOf(40, 120, 200))
+            for ((from, to) in listOf(12 to 33, 14 to x.size / fs - 1)) {
+                val o = run(Car(delayMs), to, from = from, mph = mph.takeIf { useSpeed }) { n -> 0.02f * x[n] }
+                println("REAL DRIVE speed=$useSpeed $from-$to s delay=$delayMs ms change=%.1f / %.1f dB"
+                    .format(o.changeDb[0], o.changeDb[1]))
+            }
     }
 }

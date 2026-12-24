@@ -13,36 +13,43 @@ import android.media.MediaRecorder
 import android.os.Process
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.carnc.hum.CarSpeed
+import com.example.carnc.hum.DriveLog
+import com.example.carnc.hum.HumBand
 import com.example.carnc.hum.HumCanceller
 import kotlin.concurrent.thread
-import kotlin.math.sqrt
 
 /**
  * Owns the microphone-in / speaker-out loop: reads one sample from the
- * error microphone, hands it to a [HumCanceller], or to an
- * [EngineOrderCanceller] along with the current engine RPM, and plays the
- * resulting anti-noise sample back out.
+ * microphone, hands it to a [HumCanceller], and plays the result.
  *
  * This is built on the plain Java AudioRecord/AudioTrack APIs in their
- * low-latency modes, which is enough to demonstrate real cancellation of a
- * steady tone. It is NOT what a production vehicle uses -- see README.md,
- * "What this can and can't do", for why. Treat this as a working prototype
- * of the algorithm, not a drop-in replacement for a car's factory ANC
- * hardware.
+ * low-latency modes. A factory system has its own hardware; see README.md,
+ * "What this can and can't do".
  */
-class AncAudioEngine(
-    private val context: Context,
-    private val rpmSource: EngineRpmSource,
-    private val engineCylinders: Int = 4,
-    private val harmonics: Int = 3
-) {
-    enum class State { STOPPED, CALIBRATING, RUNNING, CALIBRATION_FAILED, AUDIO_UNSTABLE, AUDIO_UNAVAILABLE }
+class AncAudioEngine(private val context: Context) {
+    enum class State {
+        STOPPED, CALIBRATING, RUNNING, MIC_BLOCKED, CALIBRATION_FAILED, AUDIO_UNSTABLE, AUDIO_UNAVAILABLE
+    }
+
+    private val speed = CarSpeed(context)
+
+    /** The car's speed, or null when it isn't shared. */
+    val mph: Double? get() = speed.mph
+
+    /** Totals for the current or most recent run. */
+    @Volatile var driveLog = DriveLog()
+        private set
+
+    /** How long it has been since we last had a hum to cancel or saw the car move. */
+    @Volatile var idleSeconds = 0.0
+        private set
+
+    /** See [HumCanceller.syncDegrees]. */
+    @Volatile var syncDegrees = listOf(0.0, 0.0)
 
     @Volatile var state = State.STOPPED
         private set
-
-    /** Find a hum by listening instead of using the RPM. Takes effect on [start]. */
-    var followHum = true
 
     /** Keeps measuring but plays nothing, to compare with and without. */
     @Volatile var paused = false
@@ -55,10 +62,6 @@ class AncAudioEngine(
     @Volatile private var running = false
     private var audioThread: Thread? = null
 
-    /** RMS level of the error-mic signal over the most recently processed buffer. */
-    @Volatile var lastErrorRms: Float = 0f
-        private set
-
     fun hasMicPermission(): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
@@ -69,7 +72,9 @@ class AncAudioEngine(
         paused = false
         hum = null
         state = State.CALIBRATING
-        rpmSource.start()
+        idleSeconds = 0.0
+        driveLog = DriveLog()
+        speed.start()
         audioThread = thread(name = "anc-audio") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
             try {
@@ -87,9 +92,10 @@ class AncAudioEngine(
         running = false
         audioThread?.join(500)
         audioThread = null
-        rpmSource.stop()
+        speed.stop()
         hum = null
-        state = State.STOPPED
+        // Keep the reason on screen if the audio never opened.
+        if (state != State.AUDIO_UNAVAILABLE) state = State.STOPPED
     }
 
     /** The device's native output rate avoids an extra resampling stage on the low-latency path. */
@@ -162,7 +168,6 @@ class AncAudioEngine(
 
     private fun runLoop() {
         val sampleRate = nativeSampleRate()
-        val followHum = followHum
         val record = buildAudioRecord(sampleRate)
         val track = buildAudioTrack(sampleRate)
 
@@ -174,29 +179,35 @@ class AncAudioEngine(
         // them is only known, and only stays put, while they keep running.
         var calibrator: PathCalibrator? = PathCalibrator(sampleRate)
         var solver: PathSolver? = null
-        var canceller: EngineOrderCanceller? = null
+        var path: SecondaryPath? = null
         var underruns = 0
-        var calibrations = 1
+        var recentDropouts = 0.0
+        var zeros = 0
+        var sinceLog = 0
 
         record.startRecording()
         track.play()
         try {
             while (running) {
                 val read = record.read(inputBuffer, 0, frameCount, AudioRecord.READ_BLOCKING)
-                if (read <= 0) continue
+                check(read >= 0) { "The microphone stopped: $read" }
 
-                val rpm = rpmSource.currentRpm()
-                val hum = hum?.also { it.muted = paused }
-                var sumSquares = 0f
-                for (i in 0 until read) {
-                    val errorSample = inputBuffer[i]
-                    sumSquares += errorSample * errorSample
-                    outputBuffer[i] = calibrator?.process(errorSample)
-                        ?: hum?.process(errorSample)
-                        ?: canceller?.process(rpm, errorSample)
-                        ?: 0f
+                // Android feeds zeros when something else, such as a call, takes
+                // the mic. Playing on without hearing would be blind.
+                for (i in 0 until read) zeros = if (inputBuffer[i] == 0f) zeros + 1 else 0
+                val blocked = zeros > sampleRate / 10
+                if (path != null && state != State.AUDIO_UNSTABLE) {
+                    state = if (blocked) State.MIC_BLOCKED else State.RUNNING
                 }
-                lastErrorRms = sqrt(sumSquares / read)
+
+                val hum = hum?.also {
+                    it.muted = paused
+                    it.syncDegrees = syncDegrees
+                    it.band = if (blocked) null else HumBand.forSpeed(speed.mph)
+                }
+                for (i in 0 until read) {
+                    outputBuffer[i] = calibrator?.process(inputBuffer[i]) ?: hum?.process(inputBuffer[i]) ?: 0f
+                }
                 track.write(outputBuffer, 0, read, AudioTrack.WRITE_BLOCKING)
 
                 // Solving takes too long for this thread; stay silent meanwhile.
@@ -209,36 +220,39 @@ class AncAudioEngine(
                 solver?.let {
                     if (it.finished) {
                         solver = null
-                        val path = it.path
-                        if (path == null) {
-                            state = State.CALIBRATION_FAILED
-                        } else {
-                            if (followHum) {
-                                this.hum = HumCanceller(path, sampleRate)
-                            } else {
-                                canceller = EngineOrderCanceller(engineCylinders, harmonics, path, sampleRate)
-                            }
-                            state = State.RUNNING
-                        }
+                        path = it.path
+                        this.hum = it.path?.let { p -> HumCanceller(p, sampleRate) }
+                        state = if (path == null) State.CALIBRATION_FAILED else State.RUNNING
                     }
                 }
 
-                // A dropout shifts the delay, so the measurement is now wrong.
-                // Go quiet and measure again rather than risk adding noise.
+                // A dropout shifts the delay. While calibrating, start over.
+                // Later, the hum canceller's own speaker check absorbs a small
+                // shift, and measuring again would fail over road noise.
                 val now = track.underrunCount
                 if (now != underruns) {
                     underruns = now
-                    if (canceller != null || hum != null || solver != null) {
-                        this.hum = null
-                        canceller = null
+                    driveLog.addDropout()
+                    recentDropouts++
+                    if (recentDropouts > MAX_RECENT_DROPOUTS) {
+                        calibrator = null
                         solver = null
-                        if (calibrations++ < MAX_CALIBRATIONS) {
-                            calibrator = PathCalibrator(sampleRate)
-                            state = State.CALIBRATING
-                        } else {
-                            state = State.AUDIO_UNSTABLE
-                        }
+                        this.hum = null
+                        state = State.AUDIO_UNSTABLE
+                    } else if (path != null) {
+                        this.hum = HumCanceller(path!!, sampleRate)
+                    } else if (calibrator != null || solver != null) {
+                        solver = null
+                        calibrator = PathCalibrator(sampleRate)
                     }
+                }
+
+                sinceLog += read
+                if (sinceLog >= sampleRate / 2) {
+                    val elapsed = sinceLog.toDouble() / sampleRate
+                    sinceLog = 0
+                    recentDropouts *= 0.99 // Forgets one within about a minute.
+                    log(elapsed)
                 }
             }
         } finally {
@@ -247,6 +261,22 @@ class AncAudioEngine(
             track.stop()
             track.release()
         }
+    }
+
+    private fun log(elapsed: Double) {
+        val mph = speed.mph
+        val status = hum?.status
+        val doing = when {
+            state == State.MIC_BLOCKED -> DriveLog.Doing.MIC_BLOCKED
+            state != State.RUNNING || status == null -> DriveLog.Doing.OTHER
+            HumBand.forSpeed(mph) == null -> DriveLog.Doing.TOO_SLOW
+            paused -> DriveLog.Doing.PAUSED
+            status.state == HumCanceller.State.CANCELLING -> DriveLog.Doing.CANCELLING
+            else -> DriveLog.Doing.SEARCHING
+        }
+        driveLog.add(elapsed, mph, doing, status)
+        val busy = doing == DriveLog.Doing.CANCELLING || (mph ?: 0.0) >= 3
+        idleSeconds = if (busy) 0.0 else idleSeconds + elapsed
     }
 
     private class PathSolver(private val calibrator: PathCalibrator) {
@@ -264,6 +294,6 @@ class AncAudioEngine(
     }
 
     private companion object {
-        const val MAX_CALIBRATIONS = 3
+        const val MAX_RECENT_DROPOUTS = 6
     }
 }
