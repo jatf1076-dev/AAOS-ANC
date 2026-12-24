@@ -8,7 +8,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
-import android.widget.ToggleButton
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.app.ActivityCompat
@@ -28,7 +27,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var rpmText: TextView
     private lateinit var rpmSeekBar: SeekBar
-    private lateinit var pauseButton: ToggleButton
+    private lateinit var pauseButton: Button
     private var uiTimer: Timer? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         pauseButton = findViewById(R.id.pauseButton)
-        pauseButton.setOnCheckedChangeListener { _, checked -> engine.paused = checked }
+        pauseButton.setOnClickListener { setPaused(!engine.paused) }
 
         val rpmSwitch = findViewById<SwitchCompat>(R.id.rpmSwitch)
         rpmSwitch.setOnCheckedChangeListener { _, useRpm ->
@@ -101,7 +100,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startEngine() {
         engine.start()
-        pauseButton.isChecked = false
+        setPaused(false)
         pauseButton.isEnabled = engine.followHum
         uiTimer?.cancel()
         uiTimer = Timer()
@@ -125,6 +124,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun setPaused(paused: Boolean) {
+        engine.paused = paused
+        pauseButton.setText(if (paused) R.string.hum_resume else R.string.hum_pause)
+    }
+
     private fun describe(hum: HumCanceller.Status): String = when (hum.state) {
         HumCanceller.State.SEARCHING -> getString(R.string.hum_searching)
         HumCanceller.State.LISTENING -> getString(R.string.hum_listening, hum.pitchHz)
@@ -140,6 +144,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopEngine() {
+        setPaused(false)
         pauseButton.isEnabled = false
         uiTimer?.cancel()
         uiTimer = null

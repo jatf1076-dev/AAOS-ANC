@@ -1,4 +1,4 @@
-# Bolt Hum Canceller (Android Automotive OS)
+# Hum Canceller for Bolt (Android Automotive OS)
 
 A prototype of **active noise cancellation** for Android Automotive OS (AAOS)
 10 and newer. It does not install on phones or tablets. It is built
@@ -17,7 +17,9 @@ replacement for a car's factory ANC hardware.
   how the mic hears the speakers at each tone, and plays the opposite. In
   simulation with audio from one real drive, it lowered the low tone by 2–6 dB
   and the overtone by 2–6 dB in a clean stretch, and less with other sounds
-  present. Cancelling is only for the mic's position; elsewhere it may differ.
+  present. Parked in a 2027 Chevrolet Bolt, with a test tone from a phone, the
+  app estimated 10–14 dB less low tone and 8–27 dB less overtone at the mic.
+  Cancelling is only for the mic's position; elsewhere it may differ.
 - **`OrderCanceller` / `EngineOrderCanceller`** — the actual DSP. For each
   engine order (fundamental + a couple of harmonics), it synthesizes a
   sine/cosine reference locked to a crankshaft-phase accumulator (driven by
