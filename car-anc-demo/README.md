@@ -1,4 +1,4 @@
-# Car ANC Demo (Android Automotive OS)
+# Bolt Hum Canceller (Android Automotive OS)
 
 A prototype of **active noise cancellation** for Android Automotive OS (AAOS)
 10 and newer. It does not install on phones or tablets. It is built
